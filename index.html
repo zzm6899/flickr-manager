@@ -8,7 +8,11 @@
   <meta name="description" content="Organize, upload and edit your Flickr photos from one local workspace.">
   <meta name="theme-color" content="#202c27">
   <title>Flickr Manager</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="./icon-192.png">
   <link rel="stylesheet" href="./style.css">
+  <script defer src="./bulk-edit.js"></script>
   <script defer src="./app.js"></script>
 </head>
 <body>
@@ -19,6 +23,7 @@
       <h2>Library</h2>
       <button class="nav" data-view="all"><span><span aria-hidden="true">▦</span> All photos</span><span id="allCount"></span></button>
       <button class="nav" data-view="unfiled"><span><span aria-hidden="true">◇</span> Not in an album</span><span id="unfiledCount"></span></button>
+      <button class="nav" data-view="tags"><span><span aria-hidden="true">#</span> Tags</span><span id="tagCount"></span></button>
     </div>
     <div class="side-section album-section" id="albumsPanel">
       <div class="section-title"><h2>Albums</h2><button class="square" id="newAlbum" aria-label="Create album" title="Create album">+</button></div>
@@ -27,10 +32,14 @@
     </div>
     <div class="account">
       <span class="indicator" aria-hidden="true"></span>
-      <div><strong id="accountName">Sample library</strong><small id="accountHint">Local workspace</small></div>
-      <button id="connect" class="button subtle">Log in to Flickr</button>
+      <div><strong id="accountName">Sample library</strong><small id="accountHint">Not signed in</small></div>
+      <button id="connect" class="button subtle">Log in</button>
     </div>
-    <button id="credentialSettings" class="button subtle">API settings</button>
+    <div class="side-footer">
+      <button id="credentialSettings" class="button subtle">API settings</button>
+      <button id="updatePill" class="update-pill" type="button" hidden></button>
+      <button id="versionButton" class="version-link" type="button" title="Check for updates">Flickr Manager</button>
+    </div>
   </aside>
   <main id="workspace" tabindex="-1">
     <header class="topbar">
@@ -38,6 +47,19 @@
       <div class="row"><button class="button" id="refresh" hidden>Refresh library</button><button id="upload" class="button primary">↑ Upload photos</button></div>
     </header>
     <section class="content" aria-labelledby="heading">
+      <section class="welcome" id="welcome" aria-labelledby="welcomeTitle" hidden>
+        <div class="welcome-intro">
+          <p class="eyebrow">Getting started</p>
+          <h2 id="welcomeTitle">Connect your Flickr account</h2>
+          <p id="welcomeText">You’re looking at a sample library. Log in to search, rename and organize your own photos. The first time takes about two minutes.</p>
+          <div class="row"><button class="button primary" id="welcomeLogin">Log in to Flickr</button><button class="button subtle" id="welcomeDismiss">Explore the sample first</button></div>
+        </div>
+        <ol class="steps">
+          <li id="stepKey"><span class="step-mark" aria-hidden="true">1</span><div><strong>Get your API key and secret</strong><span>Copy them from <a href="https://www.flickr.com/services/apps/by/me" target="_blank" rel="noopener noreferrer">your Flickr apps ↗</a>, or <a href="https://www.flickr.com/services/api/keys/" target="_blank" rel="noopener noreferrer">request a key ↗</a>. New keys need Flickr Pro.</span></div></li>
+          <li id="stepEnter"><span class="step-mark" aria-hidden="true">2</span><div><strong>Paste them into Flickr Manager</strong><span>Tick Remember on this computer to stay signed in after restarts.</span></div></li>
+          <li id="stepApprove"><span class="step-mark" aria-hidden="true">3</span><div><strong>Approve the app on Flickr</strong><span>Flickr asks you to allow edit access, then sends you straight back. You only ever type your password on flickr.com.</span></div></li>
+        </ol>
+      </section>
       <div class="page-heading">
         <div><h1 id="heading">All photos</h1><p id="context">Browse and organize your photo library.</p></div>
         <div class="row" id="albumTools" hidden><a id="viewAlbum" class="button" target="_blank" rel="noopener noreferrer" hidden>Open on Flickr ↗</a><button id="reorderAlbum" class="button">Reorder photos</button><button id="editAlbum" class="button">Edit album</button><button id="deleteAlbum" class="button danger">Delete album</button></div>
@@ -63,20 +85,61 @@
         <p id="gridReorderError" role="alert" hidden></p>
       </section>
       <div class="toolbar" id="photoToolbar">
-        <label class="search"><span aria-hidden="true">⌕</span><input id="query" type="search" placeholder="Search photo titles…" aria-label="Search photo titles"></label>
+        <label class="search"><span aria-hidden="true">⌕</span><input id="query" type="search" placeholder="Search titles, descriptions and tags…" aria-label="Search photos" aria-describedby="searchTipsHint"><button class="search-help" type="button" id="searchHelp" aria-label="Search tips" title="Search tips">?</button></label>
+        <span id="searchTipsHint" hidden>Try tag:name, "exact phrase", -word, taken:2026-11 or zmo-010..zmo-050.</span>
         <select id="sort" aria-label="Sort photos"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="title">Title A–Z</option><option value="album" hidden>Album order</option></select>
         <select id="filter" aria-label="Filter by visibility"><option value="">Any visibility</option><option value="public">Public</option><option value="private">Private</option><option value="friends">Friends</option><option value="family">Family</option><option value="friends-family">Friends and family</option></select>
+        <select id="attention" aria-label="Needs attention"><option value="">All photos</option><option value="noDescription">No description</option><option value="noTags">No tags</option><option value="camera">Camera filenames</option><option value="untitled">No title</option><option value="dateIssue">Date problems</option><option value="duplicates">Possible duplicates</option></select>
+        <button class="chip filter-chip" id="tagFilterChip" type="button" hidden></button>
         <button class="button" id="selectMatching">Select all matching</button>
+        <button class="button" id="selectMode" type="button" aria-pressed="false" title="Click photos to select them instead of opening them">Select mode</button>
       </div>
       <div class="selection" id="selectionBar" hidden>
-        <strong id="selectionCount"></strong>
-        <div class="row"><button class="button" id="setAlbumCover" hidden>Set as album cover</button><button class="button" id="changeVisibility">Change visibility</button><button class="button" id="add">Add to album</button><button class="button" id="move">Move</button><button class="button" id="remove">Remove from album</button><button class="button" id="createSelected">Create album</button><button class="button danger" id="delete">Delete photos</button><button class="button subtle" id="clear">Clear</button></div>
+        <div class="selection-summary">
+          <div class="selection-thumbs" id="selectionThumbs" aria-hidden="true"></div>
+          <div class="selection-text"><strong id="selectionCount"></strong><small id="selectionHidden" hidden></small></div>
+          <div class="selection-tools">
+            <button class="button subtle" id="showSelected" type="button" aria-pressed="false">Show selected only</button>
+            <button class="button subtle" id="invertSelection" type="button" title="Select the matching photos that aren’t selected, and clear the rest">Invert</button>
+            <button class="button subtle" id="clear" type="button" title="Clear selection (Esc)">Clear</button>
+          </div>
+        </div>
+        <div class="selection-actions">
+          <div class="action-group" role="group" aria-label="Edit photo details">
+            <button class="button" id="renamePhotos">Rename…</button>
+            <button class="button" id="editDetails">Descriptions &amp; tags…</button>
+            <button class="button" id="editEach">Edit one by one…</button>
+            <button class="button" id="editDates">Dates…</button>
+            <button class="button" id="changeVisibility">Visibility…</button>
+          </div>
+          <div class="action-group" role="group" aria-label="Albums">
+            <button class="button" id="setAlbumCover" hidden>Set as cover</button>
+            <button class="button" id="add">Add to album</button>
+            <button class="button" id="move">Move</button>
+            <button class="button" id="remove">Remove from album</button>
+            <button class="button" id="createSelected">New album</button>
+          </div>
+          <button class="button danger" id="delete">Delete…</button>
+        </div>
       </div>
-      <div class="result-row"><span id="resultCount" role="status"></span><div class="row"><button class="button subtle" id="activity" hidden>View activity</button><button class="button" id="stopWork" hidden>Stop after current</button></div></div>
+      <div class="result-row" id="photoResultRow"><span><span id="resultCount" role="status"></span> <span class="hint" id="selectHint">Tip: Shift-click selects a range, Ctrl-click picks several, or turn on Select mode.</span></span><div class="row"><button class="button subtle" id="activity" hidden>View activity</button><button class="button" id="stopWork" hidden>Stop after current</button></div></div>
       <div class="work-status" id="workStatus" hidden><p id="workMessage" role="status"></p><progress id="workProgress" aria-label="Operation progress"></progress><p id="uploadStats" hidden></p></div>
       <section class="queued-uploads" id="queuedUploads" aria-labelledby="queuedUploadsTitle" hidden>
         <div class="row"><strong id="queuedUploadsTitle">Waiting uploads</strong><button class="button" id="continueUploads" hidden>Resume queue</button></div>
         <p id="queuedUploadStatus"></p><ol id="queuedUploadList"></ol>
+      </section>
+      <section class="tags-panel" id="tagsPanel" aria-label="Tags" hidden>
+        <div class="toolbar">
+          <label class="search"><span aria-hidden="true">⌕</span><input id="tagQuery" type="search" placeholder="Find a tag…" aria-label="Find a tag"></label>
+          <select id="tagSort" aria-label="Sort tags"><option value="count">Most used first</option><option value="name">A–Z</option><option value="similar">Possible duplicates</option></select>
+          <button class="button" id="refreshTags" type="button">Refresh tags</button>
+        </div>
+        <div class="selection" id="tagSelectionBar" hidden>
+          <div class="selection-summary"><strong id="tagSelectionCount"></strong><button class="button subtle" id="clearTags" type="button">Clear</button></div>
+          <div class="selection-actions"><button class="button" id="mergeTags" type="button">Merge into one…</button><button class="button danger" id="removeTags" type="button">Remove from photos…</button></div>
+        </div>
+        <div class="result-row"><span id="tagResultCount" role="status"></span></div>
+        <ul class="tag-list" id="tagList"></ul>
       </section>
       <div class="grid" id="grid"></div>
       <button id="loadMore" class="button more" hidden>Load more</button>

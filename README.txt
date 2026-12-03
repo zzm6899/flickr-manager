@@ -1,95 +1,104 @@
 Flickr Manager
 ==============
 
-Start on Windows
-----------------
-1. Extract the whole folder. If an older Flickr Manager or Organizer is
-   running, close its terminal window before launching this copy.
-2. Double-click Start Flickr Manager.cmd. It opens the app in your browser.
-   If your browser does not open, use the address shown in the launcher.
-3. Choose Log in to Flickr. Enter your API key and masked secret in the
-   browser the first time. Select Remember on this PC to reuse them later,
-   then choose Continue to Flickr. Approve the app shown on Flickr's
-   consent page if you recognize it.
+The full guide, including search syntax and shortcuts, is at
+https://github.com/zzm6899/flickr-manager
 
-The portable ZIP has the official Node.js 24.22.3 Windows x64 runtime in
-the runtime folder. You can use it without installing Node.js or setting up
-npm. If you downloaded the source or use a different architecture, install
-Node.js 22 or newer on your PATH, or put the official executable for your
-architecture at runtime\node.exe.
-Node downloads are available at https://nodejs.org/en/download.
+Start it
+--------
+Windows: extract the whole ZIP first (right-click, Extract All). Then
+double-click Start Flickr Manager.cmd. If Windows asks whether to run a
+downloaded file, choose Run.
 
-API credentials
----------------
-Find your existing key and secret at https://www.flickr.com/services/apps/by/me
-Apply for a new key at https://www.flickr.com/services/api/keys/
-Flickr currently requires Pro to request a key. See
-https://www.flickrhelp.com/hc/en-us/articles/4404070036884-Flickr-API
-Enter your Flickr password only on Flickr's website.
+macOS: double-click Start Flickr Manager.command. The first time, macOS
+says it's from an unidentified developer. Right-click the file, choose
+Open, then choose Open again. You only need to do this once.
 
-Keep the launcher window open while you work. Press Ctrl+C in the launcher
-or close its window when finished. The app listens only on your computer.
-Remember on this PC encrypts the key and secret for your Windows user in
-%LOCALAPPDATA%\Flickr Manager. They stay outside the portable folder.
-Use API settings to replace them or choose Forget API credentials to
-remove them. The app keeps the Flickr sign-in session in memory, so choose
-Log in to Flickr again after a restart.
-The launcher tries port 8765, then 8766, then a free port assigned by Windows.
-If you set PORT yourself, the launcher uses only that port.
+A black window (Windows) or Terminal (macOS) opens, then the app opens in
+your browser. Keep that window open while you use the app. Close it or
+press Ctrl+C in it when you're done. If the browser doesn't open, copy the
+address shown in the window, usually http://127.0.0.1:8765/.
 
-Organize, edit and upload
--------------------------
-- Search albums in the sidebar. Open an album to search within it, or use
-  the library and unfiled views. Use the gallery filters to narrow a batch.
-- Open on Flickr opens the current album in a new tab. Reorder photos saves
-  an order for the entire album. It shows every photo in the album grid
-  regardless of the current filters. Drag thumbnails left or right of
-  another photo, or use the up and down buttons. Drag a selected thumbnail
-  to move the selection together, or use Move to top and Move to bottom to
-  place the selected photos at either end. Save album order applies your draft.
-  Hold a dragged thumbnail near the top or bottom of the browser window
-  to scroll through the album.
-- To set an album cover, open the album, select exactly one photo, and
-  choose Set as album cover. The Album cover badge marks the current cover.
-- Select photos to add, move, or remove them. Select all matching applies
-  to every search result. A move adds to the destination first. Deleting
-  an album keeps its photos in your library.
-- Use a photo's preview to edit its Flickr title, description, tags and
-  visibility. Enter one tag per line.
-- To change visibility in bulk, select photos and choose Change visibility.
-  Select all matching includes every photo in the current filter, including
-  photos beyond the first page. The change applies to the photos across Flickr.
-  After updating the app, restart the launcher so it loads the new controls
-  and the matching server.
-- In Upload photos, choose images or a folder and its subfolders. Choose an
-  existing album, New album, or No album. For a new album, enter its name and
-  choose Create album and upload. Flickr uses the first successful upload as
-  the cover, then the rest of the batch goes into that album. The sidebar
-  Create album button opens this flow if you have no selected photos.
-- The queue shows relative paths. The progress panel estimates the remaining
-  time and shows average speed after the first confirmed upload.
-  Open View activity for errors, including photos that uploaded successfully
-  but could not be added to the album.
-- After an interruption, use Refresh library in View activity. Resume unsent
-  photos picks up only files the queue never sent. Keep the tab open to retain
-  those files. Check your Flickr library for an unconfirmed photo before
-  uploading it again.
-- Use Queue another upload while a batch runs. Waiting batches start in order
-  with their own album and settings. If an upload is unconfirmed or you stop
-  the current batch, review Activity before resuming. Waiting batches and
-  unsent files stay in this tab until you close or refresh it.
-- Flickr's duplicate check is on by default. If you select a folder again,
-  you can choose to skip exact filenames already in the destination album.
-  The upload check still runs when several files in the new queue share a
-  filename. The option matches titles, so leave it off if different photos
-  reuse filenames.
-- Permanent photo deletion needs separate Flickr authorization. After you
-  authorize, select the photos again and confirm the deletion.
+The ZIPs include Node.js. If you downloaded the source code instead,
+install Node.js 22 or newer from https://nodejs.org/en/download.
+
+Get a Flickr API key (once)
+---------------------------
+Flickr only lets Pro members create API keys.
+1. Sign in to Flickr with your Pro account.
+2. Open https://www.flickr.com/services/apps/create/apply/
+3. Choose Apply for a Non-Commercial Key.
+4. Give it a name, such as Flickr Manager (personal), and a short
+   description, such as Organizing my own photo library. Accept the terms
+   and choose Submit.
+5. Flickr shows your Key (32 letters and numbers) and Secret (16 letters
+   and numbers). Keep that page open.
+Already have a key? It's at https://www.flickr.com/services/apps/by/me
+You don't need to change the app's authentication settings on Flickr.
+
+Log in
+------
+1. Choose Log in to Flickr in the app.
+2. Paste the key and the secret. Copying both from Flickr's page and
+   pasting into the key field fills in both.
+3. Leave Remember on this computer ticked to stay signed in after a restart.
+4. Choose Continue to Flickr, approve Flickr Manager there, and Flickr
+   sends you straight back.
+You only ever type your Flickr password on flickr.com.
+
+Things to try
+-------------
+- Select photos, then choose Rename. zmo_{n} with 3 digits turns ZMO-001,
+  ZMO-002 into zmo_001, zmo_002. Keep existing numbers keeps each photo's
+  own number. Find and replace changes part of every title.
+- Descriptions & tags adds, replaces or rewrites descriptions on every
+  selected photo, copies one photo's description to the rest, and adds or
+  removes tags. Edit one by one gives each photo its own row.
+- Dates moves dates taken by a set amount, for when the camera clock was
+  wrong, or sets one date for a batch.
+- Tags in the sidebar lists every tag. Rename, merge or remove a tag on all
+  its photos. Possible duplicates finds look-alike spellings.
+- The All photos filter finds photos with no description, no tags, no
+  title, camera filenames, date problems or duplicate uploads.
+- Search looks in titles, descriptions and tags. Try tag:cosplay,
+  "exact phrase", -blurry, taken:2026-11 or zmo-010..zmo-050.
+- Shift-click selects a range and Ctrl-click (Cmd-click on a Mac) picks
+  photos. Ctrl+A selects everything matching and Esc clears it. The
+  selection stays while you search again.
+- New album makes an album from the selection with the order and cover you
+  choose. Add to album and Move can create a new album too.
+- Delete shows the photos first, asks you to type delete for big batches,
+  and can remove photos from just the album instead. Flickr asks for a
+  separate approval the first time. Your selection is kept while you do.
+
+Updates
+-------
+When a new version is out, a button appears at the bottom of the sidebar.
+Choose it, then Update now. The app replaces its own files, keeps your
+settings and sign-in, restarts, and keeps the old files in the
+.previous-version folder. Update checks only contact GitHub.
+
+Privacy
+-------
+The app only listens on your own computer. Remember on this computer saves
+your key and sign-in encrypted for your Windows user (in
+%LOCALAPPDATA%\Flickr Manager) or in your macOS Keychain. The saved sign-in
+only works in the browser you logged in with. Log out removes it, and
+Forget API credentials in API settings removes everything.
+
+Problems
+--------
+- Flickr doesn't recognise the key, or rejects the secret: copy both again
+  from https://www.flickr.com/services/apps/by/me into API settings.
+- Flickr rejects the request time: turn on automatic date and time.
+- Another copy is running: close its window first. The app tries port 8765,
+  then 8766, then any free port. If you set PORT yourself, only that port
+  is used.
 
 Share the folder
 ----------------
-Send the whole folder or ZIP. Recipients can use their own API credentials
-and authorize their own Flickr account. Keep credentials out of anything
-you share. The software needs internet access to connect to Flickr.
+Send the whole folder or ZIP. Recipients use their own API key and
+authorize their own Flickr account. Keep credentials out of anything you
+share.
 
 This product uses the Flickr API but is not endorsed or certified by SmugMug, Inc.

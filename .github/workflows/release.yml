@@ -1,0 +1,98 @@
+name: Release
+
+# Push a tag such as v1.2.0, or run this workflow by hand, to build portable ZIPs for
+# Windows (x64, ARM64) and macOS (Apple Silicon, Intel) with the official Node.js runtime inside,
+# plus the app-only ZIP and SHA256SUMS.txt that the in-app updater installs from.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to create or update, for example v1.5.0
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node --test test/*.test.mjs
+
+  package:
+    needs: test
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag || github.ref_name }}
+      NODE_MAJOR: '24'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Find the latest Node.js release
+        run: |
+          version=$(curl -fsSL https://nodejs.org/dist/index.json | jq -r --arg major "v${NODE_MAJOR}." '[.[] | select(.version | startswith($major))][0].version')
+          test -n "$version" && test "$version" != null
+          echo "NODE_VERSION=${version#v}" >> "$GITHUB_ENV"
+          echo "Bundling Node.js $version"
+
+      - name: Build ZIPs
+        run: |
+          set -euo pipefail
+          base="https://nodejs.org/dist/v${NODE_VERSION}"
+          mkdir -p downloads dist
+          curl -fsSL "$base/SHASUMS256.txt" -o downloads/SHASUMS256.txt
+          shared=(index.html app.js bulk-edit.js style.css flickr-server.mjs manifest.webmanifest icon.svg icon-192.png icon-512.png README.txt README.md version.json)
+          launchers=("Start Flickr Manager.cmd" start-flickr.ps1 flickr-credentials.ps1 "Start Flickr Manager.command")
+          # The version shown in the app (and compared by its updater) comes from the tag.
+          jq --arg version "${TAG#v}" '.version = $version' version.json > version.tmp && mv version.tmp version.json
+
+          build() {
+            local label=$1 archive=$2 kind=$3
+            local stage="stage/${label}/Flickr Manager"
+            rm -rf "stage/${label}" && mkdir -p "$stage/runtime"
+            curl -fsSL "$base/$archive" -o "downloads/$archive"
+            (cd downloads && grep "  ${archive}\$" SHASUMS256.txt | sha256sum -c -)
+            cp "${shared[@]}" "$stage/"
+            local unpacked="downloads/${archive%.zip}"
+            unpacked="${unpacked%.tar.gz}"
+            if [ "$kind" = windows ]; then
+              unzip -q -o "downloads/$archive" -d downloads
+              cp "$unpacked/node.exe" "$stage/runtime/node.exe"
+              cp "Start Flickr Manager.cmd" start-flickr.ps1 flickr-credentials.ps1 "$stage/"
+            else
+              tar -xzf "downloads/$archive" -C downloads
+              cp "$unpacked/bin/node" "$stage/runtime/node"
+              cp "Start Flickr Manager.command" "$stage/"
+              chmod 755 "$stage/runtime/node" "$stage/Start Flickr Manager.command"
+            fi
+            cp "$unpacked/LICENSE" "$stage/runtime/NODE-LICENSE.txt"
+            (cd "stage/${label}" && zip -q -r -X "../../dist/Flickr-Manager-${label}.zip" "Flickr Manager")
+            echo "Built dist/Flickr-Manager-${label}.zip"
+          }
+
+          # Small ZIP without Node.js, used by the in-app updater.
+          stage="stage/app-only/Flickr Manager"
+          mkdir -p "$stage"
+          cp "${shared[@]}" "${launchers[@]}" "$stage/"
+          chmod 755 "$stage/Start Flickr Manager.command"
+          (cd stage/app-only && zip -q -r -X ../../dist/Flickr-Manager-app-only.zip "Flickr Manager")
+
+          build Windows-x64 "node-v${NODE_VERSION}-win-x64.zip" windows
+          build Windows-ARM64 "node-v${NODE_VERSION}-win-arm64.zip" windows
+          build macOS-Apple-Silicon "node-v${NODE_VERSION}-darwin-arm64.tar.gz" mac
+          build macOS-Intel "node-v${NODE_VERSION}-darwin-x64.tar.gz" mac
+          (cd dist && sha256sum *.zip > SHA256SUMS.txt)
+          ls -la dist && cat dist/SHA256SUMS.txt
+
+      - name: Publish to the GitHub release
+        run: |
+          gh release view "$TAG" >/dev/null 2>&1 ||
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "Flickr Manager $TAG" --generate-notes
+          gh release upload "$TAG" dist/*.zip dist/SHA256SUMS.txt --clobber
