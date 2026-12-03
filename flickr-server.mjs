@@ -1,6 +1,8 @@
 import http from 'node:http';
 import { execFile, spawn } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile, rename, copyFile, mkdir, stat, chmod, rm } from 'node:fs/promises';
+import { existsSync, readFileSync } from 'node:fs';
+import { inflateRawSync } from 'node:zlib';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -42,6 +44,12 @@ const uploadLimit = 100 * 1024 * 1024;
 const deviceCookieAge = 365 * 24 * 60 * 60;
 
 const log = message => console.log(`[${new Date().toLocaleTimeString()}] ${message}`);
+
+const appDir = fileURLToPath(new URL('.', import.meta.url));
+const appVersion = (() => {
+  try { return String(JSON.parse(readFileSync(join(appDir, 'version.json'), 'utf8')).version || '0.0.0'); }
+  catch { return '0.0.0'; }
+})();
 
 const privacyFlags = {
   public: [1, 0, 0],
@@ -426,7 +434,19 @@ async function eachLimited(items, limit, task) {
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
 }
 
-// Applies already-previewed titles, descriptions and extra tags to up to 100 photos.
+// Flickr's date taken is local wall-clock time written as "YYYY-MM-DD HH:MM:SS".
+function takenDate(value) {
+  const match = typeof value === 'string' && /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})$/.exec(value);
+  if (!match) throw fail('Dates taken must look like 2026-11-04 10:30:00.');
+  const [, year, month, day, hour, minute, second] = match.map(Number);
+  const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+  const valid = date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day &&
+    hour < 24 && minute < 60 && second < 60;
+  if (!valid || year < 1826 || date.getTime() > Date.now() + 2 * 86400000) throw fail(`${value} isn’t a date a photo could be taken.`);
+  return value;
+}
+
+// Applies already-previewed titles, descriptions, dates and extra tags to up to 100 photos.
 async function bulkEdit(body, session) {
   const { edits } = body;
   if (!Array.isArray(edits) || edits.length < 1 || edits.length > 100) throw fail('Send between 1 and 100 photo edits.');
@@ -440,16 +460,30 @@ async function bulkEdit(body, session) {
     if (Object.hasOwn(edit, 'title')) meta.title = textField(edit.title, 'Title', 300);
     if (Object.hasOwn(edit, 'description')) meta.description = textField(edit.description, 'Description', 10000);
     const tags = Object.hasOwn(edit, 'addTags') ? tagList(edit.addTags) : [];
-    if (!Object.keys(meta).length && !tags.length) throw fail('Each edit needs a title, description or tags.');
-    return { id, meta, tags };
+    const taken = Object.hasOwn(edit, 'taken') ? takenDate(edit.taken) : '';
+    const removeTags = Object.hasOwn(edit, 'removeTags') ? tagList(edit.removeTags).map(cleanTag).filter(Boolean) : [];
+    if (!Object.keys(meta).length && !tags.length && !taken && !removeTags.length) throw fail('Each edit needs a title, description, date or tags.');
+    return { id, meta, tags, taken, removeTags };
   });
   const errors = [];
   let done = 0;
-  await eachLimited(plans, 4, async ({ id, meta, tags }) => {
+  await eachLimited(plans, 4, async ({ id, meta, tags, taken, removeTags }) => {
     const failed = [];
+    if (removeTags.length) {
+      try {
+        const photo = await ownPhoto(id, session);
+        for (const tag of asArray(photo.tags?.tag)) {
+          if (removeTags.includes(cleanTag(plain(tag) || tag.raw))) await flickr('flickr.photos.removeTag', { tag_id: String(tag.id) }, session);
+        }
+      } catch (error) { failed.push(`removing tags: ${error.message}`); }
+    }
     if (Object.keys(meta).length) {
       try { await flickr('flickr.photos.setMeta', { photo_id: id, ...meta }, session); }
       catch (error) { failed.push(`${Object.keys(meta).join(' and ')}: ${error.message}`); }
+    }
+    if (taken) {
+      try { await flickr('flickr.photos.setDates', { photo_id: id, date_taken: taken, date_taken_granularity: '0' }, session); }
+      catch (error) { failed.push(`date taken: ${error.message}`); }
     }
     if (tags.length && !failed.length) {
       try { await flickr('flickr.photos.addTags', { photo_id: id, tags: encodeTags(tags) }, session); }
@@ -682,6 +716,165 @@ async function uploadPhoto(req, session) {
   return { id };
 }
 
+// Updates come from this repository's GitHub releases. A release carries a small app-only ZIP
+// (no Node.js runtime) and SHA256SUMS.txt, and only the files listed here are ever written.
+const updateRepo = 'zzm6899/flickr-manager';
+const updateAsset = 'Flickr-Manager-app-only.zip';
+const appFiles = new Set(['index.html', 'app.js', 'bulk-edit.js', 'style.css', 'flickr-server.mjs', 'manifest.webmanifest',
+  'icon.svg', 'icon-192.png', 'icon-512.png', 'README.txt', 'README.md', 'version.json', 'flickr-credentials.ps1',
+  'start-flickr.ps1', 'Start Flickr Manager.cmd', 'Start Flickr Manager.command']);
+const restartCode = 75;
+let updateCache = null;
+let installing = false;
+
+const versionParts = value => String(value).replace(/^v/i, '').split(/[.+-]/).slice(0, 3).map(part => Number.parseInt(part, 10) || 0);
+function newerVersion(candidate, current) {
+  const [a, b] = [versionParts(candidate), versionParts(current)];
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return false;
+}
+
+const githubHost = host => host === 'github.com' || host.endsWith('.github.com') || host.endsWith('.githubusercontent.com');
+
+async function github(url, limit) {
+  const response = await reach(url, {
+    signal: AbortSignal.timeout(30000), redirect: 'follow',
+    headers: { Accept: 'application/vnd.github+json', 'User-Agent': `Flickr-Manager/${appVersion}` },
+  });
+  if (!githubHost(new URL(response.url).hostname)) throw fail('The update download left GitHub, so it was stopped.', 502);
+  if (!response.ok) throw Object.assign(fail(`GitHub returned HTTP ${response.status}.`, 502), { githubStatus: response.status });
+  if (Number(response.headers.get('content-length')) > limit) throw fail('The update download is larger than expected.', 502);
+  const body = Buffer.from(await response.arrayBuffer());
+  if (body.length > limit) throw fail('The update download is larger than expected.', 502);
+  return body;
+}
+
+const platformAsset = () => process.platform === 'darwin' ? `Flickr-Manager-macOS-${process.arch === 'arm64' ? 'Apple-Silicon' : 'Intel'}.zip` :
+  process.platform === 'win32' ? `Flickr-Manager-Windows-${process.arch === 'arm64' ? 'ARM64' : 'x64'}.zip` : '';
+const sourceCheckout = () => existsSync(join(appDir, '.git'));
+
+async function latestRelease(force) {
+  if (!force && updateCache && Date.now() - updateCache.at < 6 * 60 * 60 * 1000) return updateCache.release;
+  let release = null;
+  try {
+    release = JSON.parse((await github(`https://api.github.com/repos/${updateRepo}/releases/latest`, 1024 * 1024)).toString('utf8'));
+  } catch (error) {
+    if (error.githubStatus !== 404) throw error; // 404 just means nothing has been released yet
+  }
+  updateCache = { at: Date.now(), release };
+  return release;
+}
+
+async function updateStatus(force) {
+  const release = await latestRelease(force) || { tag_name: appVersion, assets: [] };
+  const latest = String(release.tag_name || '').replace(/^v/i, '');
+  const assets = asArray(release.assets);
+  const download = assets.find(asset => asset.name === platformAsset()) || null;
+  const installable = assets.some(asset => asset.name === updateAsset) && assets.some(asset => asset.name === 'SHA256SUMS.txt');
+  return {
+    current: appVersion, latest, newer: newerVersion(latest, appVersion),
+    notes: String(release.body || '').slice(0, 6000), url: String(release.html_url || ''), published: release.published_at || '',
+    download: download ? { name: download.name, url: download.browser_download_url, size: download.size } : null,
+    canInstall: installable && !sourceCheckout(),
+    reason: sourceCheckout() ? 'This copy is a git checkout. Run git pull to update it.' :
+      installable ? '' : 'This release can only be installed by downloading it.',
+  };
+}
+
+// Reads a ZIP (stored or deflated entries) into a map of file name -> contents.
+function readZip(buffer) {
+  let end = -1;
+  for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65557); i--) {
+    if (buffer.readUInt32LE(i) === 0x06054b50) { end = i; break; }
+  }
+  if (end < 0) throw fail('The update file isn’t a valid ZIP.', 502);
+  const entries = new Map();
+  let offset = buffer.readUInt32LE(end + 16);
+  for (let n = buffer.readUInt16LE(end + 10); n > 0; n--) {
+    if (buffer.readUInt32LE(offset) !== 0x02014b50) throw fail('The update file is damaged.', 502);
+    const method = buffer.readUInt16LE(offset + 10);
+    const packed = buffer.readUInt32LE(offset + 20);
+    const size = buffer.readUInt32LE(offset + 24);
+    const nameLength = buffer.readUInt16LE(offset + 28);
+    const local = buffer.readUInt32LE(offset + 42);
+    const name = buffer.toString('utf8', offset + 46, offset + 46 + nameLength);
+    offset += 46 + nameLength + buffer.readUInt16LE(offset + 30) + buffer.readUInt16LE(offset + 32);
+    if (name.endsWith('/')) continue;
+    if (buffer.readUInt32LE(local) !== 0x04034b50) throw fail('The update file is damaged.', 502);
+    const start = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
+    const raw = buffer.subarray(start, start + packed);
+    const data = method === 0 ? raw : method === 8 ? inflateRawSync(raw, { maxOutputLength: 16 * 1024 * 1024 }) : null;
+    if (!data || data.length !== size) throw fail('The update file uses a format this version can’t read.', 502);
+    entries.set(name, data);
+  }
+  return entries;
+}
+
+async function installUpdate() {
+  if (installing) throw fail('An update is already being installed.', 409);
+  if (sourceCheckout()) throw fail('This copy is a git checkout. Run git pull to update it.', 409);
+  installing = true;
+  const backup = join(appDir, '.previous-version');
+  const replaced = [];
+  try {
+    const release = await latestRelease(true) || { tag_name: appVersion, assets: [] };
+    const version = String(release.tag_name || '').replace(/^v/i, '');
+    if (!newerVersion(version, appVersion)) throw fail('You already have the latest version.', 409);
+    const asset = name => asArray(release.assets).find(item => item.name === name);
+    if (!asset(updateAsset) || !asset('SHA256SUMS.txt')) throw fail('This release can only be installed by downloading it.', 409);
+    const [zip, sums] = await Promise.all([
+      github(asset(updateAsset).browser_download_url, 20 * 1024 * 1024),
+      github(asset('SHA256SUMS.txt').browser_download_url, 64 * 1024),
+    ]);
+    const expected = sums.toString('utf8').split(/\r?\n/).map(line => line.trim().split(/\s+\*?/))
+      .find(([, name]) => name === updateAsset)?.[0]?.toLowerCase();
+    if (!expected || createHash('sha256').update(zip).digest('hex') !== expected) {
+      throw fail('The update download didn’t match its checksum, so nothing was changed.', 502);
+    }
+    // Entries may sit inside one top-level folder. Anything not on the app file list is ignored.
+    const incoming = new Map();
+    for (const [name, data] of readZip(zip)) {
+      const file = name.replace(/^[^/]+\//, '');
+      if (appFiles.has(file)) incoming.set(file, data);
+    }
+    if (!incoming.has('flickr-server.mjs') || !incoming.has('app.js') || !incoming.has('version.json')) {
+      throw fail('The update download is missing app files, so nothing was changed.', 502);
+    }
+    const needs = Number(JSON.parse(incoming.get('version.json').toString('utf8')).minNode || 22);
+    if (Number(process.versions.node.split('.')[0]) < needs) {
+      throw fail(`Version ${version} needs Node.js ${needs} or newer. Download the full ZIP for your computer instead.`, 409);
+    }
+    await rm(backup, { recursive: true, force: true });
+    await mkdir(backup, { recursive: true });
+    for (const [file, data] of incoming) {
+      const target = join(appDir, file);
+      const current = existsSync(target) ? await readFile(target) : null;
+      // Unchanged files (the running launcher in particular) are left alone.
+      if (current && current.equals(data)) continue;
+      if (current) await copyFile(target, join(backup, file));
+      const temp = `${target}.${randomBytes(6).toString('hex')}.tmp`;
+      await writeFile(temp, data);
+      const mode = current ? (await stat(target)).mode : file.endsWith('.command') ? 0o755 : 0o644;
+      await chmod(temp, mode & 0o777);
+      await rename(temp, target);
+      replaced.push({ file, existed: Boolean(current) });
+    }
+    log(`Installed version ${version} (${replaced.length} files changed). Restarting…`);
+    return { ok: true, version, changed: replaced.length };
+  } catch (error) {
+    for (const { file, existed } of replaced.reverse()) {
+      try {
+        if (existed) await copyFile(join(backup, file), join(appDir, file));
+        else await rm(join(appDir, file), { force: true });
+      } catch {}
+    }
+    if (replaced.length) log('The update failed part way, so the previous files were put back.');
+    throw error;
+  } finally {
+    installing = false;
+  }
+}
+
 const files = {
   '/': ['index.html', 'text/html; charset=utf-8'],
   '/index.html': ['index.html', 'text/html; charset=utf-8'],
@@ -776,6 +969,8 @@ async function handle(req, res) {
       albumCover: true,
       bulkEdit: true,
       tagTools: true,
+      dateEdit: true,
+      version: appVersion,
       name: session?.name || '',
       canDelete: session?.perms === 'delete',
       notice,
@@ -868,6 +1063,15 @@ async function handle(req, res) {
       return authRedirect(res, { auth_error: error.message, auth_kind: error.authKind || 'retry' }, [cookie('flickr_pending', '', 0)]);
     }
   }
+  if (method === 'GET' && path === '/api/update') return reply(res, 200, await updateStatus(url.searchParams.get('force') === '1'));
+  if (method === 'POST' && path === '/api/update') {
+    await json(req);
+    const result = await installUpdate();
+    reply(res, 200, { ...result, restarting: true });
+    setTimeout(() => server.close(() => process.exit(restartCode)), 300).unref?.();
+    setTimeout(() => process.exit(restartCode), 3000);
+    return;
+  }
   if (path.startsWith('/api/') && !session) throw fail('Log in to Flickr first.', 401);
   if (method === 'POST' && path === '/api/disconnect') {
     for (const [id, item] of sessions) if (item.token === session.token) sessions.delete(id);
@@ -944,7 +1148,7 @@ server.on('error', error => {
 server.once('listening', () => {
   host = `${address}:${server.address().port}`;
   origin = `http://${host}`;
-  console.log(`Flickr Manager: ${origin}/`);
+  console.log(`Flickr Manager ${appVersion}: ${origin}/`);
   if (process.argv.includes('--open')) {
     const env = { ...process.env };
     delete env.FLICKR_KEY;

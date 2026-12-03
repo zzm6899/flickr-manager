@@ -24,9 +24,12 @@ function initialState() {
   const tags = [['smash', 'Sea Life'], ['smash', 'sealife', 'cosplay'], ['Red Sea'], ['readsea'], [], [], ['beach', 'Sea Life'], []];
   const photos = titles.map((title, i) => ({
     id: String(5000 + i), title, description: i === 0 ? 'Opening ceremony' : '', tags: tags[i],
-    ispublic: i % 3 ? 1 : 0, isfriend: 0, isfamily: 0, dateupload: 1764000000 + i * 3600,
+    ispublic: i % 3 ? 1 : 0, isfriend: 0, isfamily: 0, dateupload: 1795600000 + i * 3600,
     datetaken: `2026-11-${String(20 - i).padStart(2, '0')} 10:00:00`,
   }));
+  // A photo Flickr has no date for, and a second upload of an existing photo.
+  photos.push({ ...photos[7], id: '5008', title: 'Mystery shot', tags: [], datetaken: '2026-11-25 09:00:00', datetakenunknown: 1, dateupload: 1795700000 });
+  photos.push({ ...photos[6], id: '5009', tags: [], dateupload: 1795800000 });
   return {
     photos,
     albums: [{ id: '72157700000000001', title: 'SMASH! 2026', description: 'Day one', photos: ['5000', '5001', '5002', '5003', '5004', '5005'] }],
@@ -38,7 +41,8 @@ const db = stateFile && existsSync(stateFile) ? JSON.parse(readFileSync(stateFil
 const save = () => { if (stateFile) writeFileSync(stateFile, JSON.stringify(db, null, 2)); };
 save();
 
-const tokenSecrets = { reqtok: 'reqsecret', acctok: 'accsecret' };
+// A verifier of "delete" stands in for approving delete access on Flickr.
+const tokenSecrets = { reqtok: 'reqsecret', acctok: 'accsecret', acctokdel: 'accsecret' };
 const clean = tag => tag.toLowerCase().replace(/[^\p{L}\p{N}:=]/gu, '');
 
 function verify(method, url, params) {
@@ -60,7 +64,7 @@ function photoListItem(photo) {
   return {
     id: photo.id, owner: USER.nsid, secret: 'abc', server: '1', farm: 1, title: photo.title,
     ispublic: photo.ispublic, isfriend: photo.isfriend, isfamily: photo.isfamily,
-    dateupload: String(photo.dateupload), datetaken: photo.datetaken, media: 'photo',
+    dateupload: String(photo.dateupload), datetaken: photo.datetaken, datetakenunknown: String(photo.datetakenunknown || 0), media: 'photo',
     description: { _content: photo.description }, tags: photo.tags.map(clean).join(' '),
     url_m: thumb(photo.title.slice(0, 12), Number(photo.id)), url_l: thumb(photo.title.slice(0, 12), Number(photo.id)),
   };
@@ -77,8 +81,9 @@ function rest(params) {
   db.calls.push(method);
   const photo = () => db.photos.find(item => item.id === params.get('photo_id'));
   if (method === 'flickr.auth.oauth.checkToken') {
-    if (process.env.MOCK_REVOKE_TOKENS === '1' || params.get('oauth_token') !== 'acctok') return failure(98, 'Invalid auth token');
-    return json({ oauth: { token: { _content: 'acctok' }, perms: { _content: 'write' }, user: USER }, stat: 'ok' });
+    const token = params.get('oauth_token');
+    if (process.env.MOCK_REVOKE_TOKENS === '1' || !['acctok', 'acctokdel'].includes(token)) return failure(98, 'Invalid auth token');
+    return json({ oauth: { token: { _content: token }, perms: { _content: token === 'acctokdel' ? 'delete' : 'write' }, user: USER }, stat: 'ok' });
   }
   if (method === 'flickr.tags.getListUserRaw') {
     const raw = new Map();
@@ -98,6 +103,39 @@ function rest(params) {
       id: album.id, title: { _content: album.title }, description: { _content: album.description },
       photos: album.photos.length, primary: album.photos[0],
     }))));
+  }
+  const album = () => db.albums.find(item => item.id === params.get('photoset_id'));
+  if (method === 'flickr.photosets.create') {
+    const id = String(72157700000000001n + BigInt(db.albums.length));
+    db.albums.push({ id, title: params.get('title'), description: params.get('description') || '', photos: [params.get('primary_photo_id')] });
+    save();
+    return json({ photoset: { id, url: '' }, stat: 'ok' });
+  }
+  if (method === 'flickr.photosets.addPhoto') {
+    if (!album()) return failure(1, 'Photoset not found');
+    if (album().photos.includes(params.get('photo_id'))) return failure(3, 'Photo already in set');
+    album().photos.push(params.get('photo_id'));
+    save();
+    return json({ stat: 'ok' });
+  }
+  if (method === 'flickr.photosets.removePhoto') {
+    if (!album()?.photos.includes(params.get('photo_id'))) return failure(3, 'Photo not in set');
+    album().photos = album().photos.filter(id => id !== params.get('photo_id'));
+    if (!album().photos.length) db.albums = db.albums.filter(item => item !== album());
+    save();
+    return json({ stat: 'ok' });
+  }
+  if (method === 'flickr.photosets.reorderPhotos') {
+    album().photos = params.get('photo_ids').split(',');
+    save();
+    return json({ stat: 'ok' });
+  }
+  if (method === 'flickr.photos.delete') {
+    if (params.get('oauth_token') !== 'acctokdel') return failure(99, 'Insufficient permissions');
+    db.photos = db.photos.filter(item => item.id !== params.get('photo_id'));
+    for (const item of db.albums) item.photos = item.photos.filter(id => id !== params.get('photo_id'));
+    save();
+    return json({ stat: 'ok' });
   }
   if (method === 'flickr.people.getPhotos') return json(paged('photos', 'photo', db.photos.map(photoListItem)));
   if (method === 'flickr.photos.getNotInSet') {
@@ -129,6 +167,12 @@ function rest(params) {
     save();
     return json({ stat: 'ok' });
   }
+  if (method === 'flickr.photos.setDates') {
+    target.datetaken = params.get('date_taken');
+    target.datetakenunknown = 0;
+    save();
+    return json({ stat: 'ok' });
+  }
   if (method === 'flickr.photos.addTags') {
     if (process.env.MOCK_FAIL_ADD_TAG && parseTags(params.get('tags')).includes(process.env.MOCK_FAIL_ADD_TAG)) return failure(1, 'Tag rejected');
     // Like Flickr, a tag whose clean form is already on the photo is ignored.
@@ -144,8 +188,27 @@ function rest(params) {
   return failure(112, `Method "${method}" not found`);
 }
 
+// GitHub releases for the updater: MOCK_RELEASE_DIR holds release.json and the asset files.
+function githubResponse(url) {
+  const dir = process.env.MOCK_RELEASE_DIR;
+  let response;
+  if (!dir) response = new Response('Not found', { status: 404 });
+  else if (url.hostname === 'api.github.com' && url.pathname.endsWith('/releases/latest')) {
+    response = new Response(readFileSync(`${dir}/release.json`), { headers: { 'Content-Type': 'application/json' } });
+  } else {
+    const name = decodeURIComponent(url.pathname.split('/').pop());
+    response = existsSync(`${dir}/${name}`) ? new Response(readFileSync(`${dir}/${name}`)) : new Response('Not found', { status: 404 });
+  }
+  Object.defineProperty(response, 'url', { value: url.href });
+  return response;
+}
+
 globalThis.fetch = async (input, options = {}) => {
   const url = new URL(typeof input === 'string' ? input : input.url);
+  if (/(^|\.)github\.com$/.test(url.hostname)) {
+    if (process.env.MOCK_OFFLINE === '1') throw new TypeError('fetch failed');
+    return githubResponse(url);
+  }
   if (!/(^|\.)flickr\.com$/.test(url.hostname)) return realFetch(input, options);
   if (process.env.MOCK_OFFLINE === '1') throw new TypeError('fetch failed');
   const path = `${url.origin}${url.pathname}`;
@@ -158,7 +221,8 @@ globalThis.fetch = async (input, options = {}) => {
     }
     if (url.pathname.endsWith('/access_token')) {
       if (params.get('oauth_token') !== 'reqtok' || !params.get('oauth_verifier')) return text('oauth_problem=token_rejected', 401);
-      return text(`fullname=${encode(USER.fullname)}&oauth_token=acctok&oauth_token_secret=accsecret&user_nsid=${encode(USER.nsid)}&username=${USER.username}`);
+      const token = params.get('oauth_verifier') === 'delete' ? 'acctokdel' : 'acctok';
+      return text(`fullname=${encode(USER.fullname)}&oauth_token=${token}&oauth_token_secret=accsecret&user_nsid=${encode(USER.nsid)}&username=${USER.username}`);
     }
   }
   if (path === 'https://api.flickr.com/services/rest') {

@@ -17,5 +17,13 @@ if ($LASTEXITCODE -ne 0 -or $version -notmatch '^v(\d+)\.' -or [int]$Matches[1] 
     exit 1
 }
 
-& $node (Join-Path $PSScriptRoot 'flickr-server.mjs') --open
-exit $LASTEXITCODE
+# Exit code 75 means an update was installed: start the new version without opening another tab.
+$server = Join-Path $PSScriptRoot 'flickr-server.mjs'
+$extra = @('--open')
+do {
+    & $node $server @extra
+    $code = $LASTEXITCODE
+    $extra = @()
+    if ($code -eq 75) { Write-Host 'Restarting Flickr Manager after the update...' }
+} while ($code -eq 75)
+exit $code

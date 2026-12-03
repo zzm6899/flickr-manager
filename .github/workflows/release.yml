@@ -1,7 +1,8 @@
 name: Release
 
-# Push a tag such as v1.5.0, or run this workflow by hand, to build portable ZIPs for
-# Windows (x64, ARM64) and macOS (Apple Silicon, Intel) with the official Node.js runtime inside.
+# Push a tag such as v1.2.0, or run this workflow by hand, to build portable ZIPs for
+# Windows (x64, ARM64) and macOS (Apple Silicon, Intel) with the official Node.js runtime inside,
+# plus the app-only ZIP and SHA256SUMS.txt that the in-app updater installs from.
 on:
   push:
     tags: ['v*']
@@ -47,7 +48,10 @@ jobs:
           base="https://nodejs.org/dist/v${NODE_VERSION}"
           mkdir -p downloads dist
           curl -fsSL "$base/SHASUMS256.txt" -o downloads/SHASUMS256.txt
-          shared=(index.html app.js bulk-edit.js style.css flickr-server.mjs manifest.webmanifest icon.svg icon-192.png icon-512.png README.txt README.md)
+          shared=(index.html app.js bulk-edit.js style.css flickr-server.mjs manifest.webmanifest icon.svg icon-192.png icon-512.png README.txt README.md version.json)
+          launchers=("Start Flickr Manager.cmd" start-flickr.ps1 flickr-credentials.ps1 "Start Flickr Manager.command")
+          # The version shown in the app (and compared by its updater) comes from the tag.
+          jq --arg version "${TAG#v}" '.version = $version' version.json > version.tmp && mv version.tmp version.json
 
           build() {
             local label=$1 archive=$2 kind=$3
@@ -73,14 +77,22 @@ jobs:
             echo "Built dist/Flickr-Manager-${label}.zip"
           }
 
+          # Small ZIP without Node.js, used by the in-app updater.
+          stage="stage/app-only/Flickr Manager"
+          mkdir -p "$stage"
+          cp "${shared[@]}" "${launchers[@]}" "$stage/"
+          chmod 755 "$stage/Start Flickr Manager.command"
+          (cd stage/app-only && zip -q -r -X ../../dist/Flickr-Manager-app-only.zip "Flickr Manager")
+
           build Windows-x64 "node-v${NODE_VERSION}-win-x64.zip" windows
           build Windows-ARM64 "node-v${NODE_VERSION}-win-arm64.zip" windows
           build macOS-Apple-Silicon "node-v${NODE_VERSION}-darwin-arm64.tar.gz" mac
           build macOS-Intel "node-v${NODE_VERSION}-darwin-x64.tar.gz" mac
-          ls -la dist
+          (cd dist && sha256sum *.zip > SHA256SUMS.txt)
+          ls -la dist && cat dist/SHA256SUMS.txt
 
       - name: Publish to the GitHub release
         run: |
           gh release view "$TAG" >/dev/null 2>&1 ||
             gh release create "$TAG" --target "$GITHUB_SHA" --title "Flickr Manager $TAG" --generate-notes
-          gh release upload "$TAG" dist/*.zip --clobber
+          gh release upload "$TAG" dist/*.zip dist/SHA256SUMS.txt --clobber

@@ -72,6 +72,27 @@ test('bulk edit renames photos and adds descriptions and tags', async () => {
   assert.deepEqual(photos[1].tags, ['smash', 'sealife', 'cosplay', 'smash 2026']);
 });
 
+test('bulk edit removes tags by any spelling', async () => {
+  const result = await (await server.request('/api/bulk-edit', { body: { edits: [
+    { id: '5001', removeTags: ['COSPLAY', 'not-there'] },
+  ] } })).json();
+  assert.deepEqual(result, { done: 1, errors: [] });
+  assert.ok(!server.flickr().photos[1].tags.includes('cosplay'));
+  assert.ok(server.flickr().photos[1].tags.includes('smash'));
+});
+
+test('bulk edit sets dates taken', async () => {
+  const result = await (await server.request('/api/bulk-edit', { body: { edits: [
+    { id: '5008', taken: '2026-11-21 18:45:00' },
+  ] } })).json();
+  assert.deepEqual(result, { done: 1, errors: [] });
+  assert.equal(server.flickr().photos[8].datetaken, '2026-11-21 18:45:00');
+  for (const taken of ['2026-02-30 10:00:00', '2026-11-21T18:45', '1800-01-01 00:00:00', '2999-01-01 00:00:00', '2026-11-21 24:00:00']) {
+    const response = await server.request('/api/bulk-edit', { body: { edits: [{ id: '5008', taken }] } });
+    assert.equal(response.status, 400, taken);
+  }
+});
+
 test('bulk edit reports per-photo failures without stopping the batch', async () => {
   await server.stop();
   server = await startServer({ dir: server.dir, env: { MOCK_FAIL_PHOTO: '5002' } });

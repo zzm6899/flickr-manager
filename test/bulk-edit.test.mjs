@@ -110,3 +110,76 @@ test('needs-attention checks', () => {
   assert.equal(attention.noDescription({}), false, 'unknown is not flagged');
   assert.equal(attention.noTags({ tags: [] }), true);
 });
+
+test('shifts dates taken for a wrong camera clock, across month ends', () => {
+  const { planDates, buildEdits } = globalThis.FlickrBulk;
+  const shots = [
+    { id: '1', title: 'a', taken: '2026-10-31 23:30:00' },
+    { id: '2', title: 'b', taken: '2026-04-05 02:30:00' },
+    { id: '3', title: 'c', taken: '2026-11-01 08:00:00', takenUnknown: true },
+  ];
+  const later = planDates(shots, { mode: 'shift', direction: 1, hours: 1 });
+  assert.deepEqual(later.rows.map(row => row.to), ['2026-11-01 00:30:00', '2026-04-05 03:30:00', '']);
+  assert.equal(later.rows[2].error, 'No date taken to move.');
+  const earlier = planDates(shots.slice(0, 1), { mode: 'shift', direction: -1, days: 1, minutes: 45 });
+  assert.equal(earlier.rows[0].to, '2026-10-30 22:45:00');
+  assert.deepEqual(buildEdits({ dates: later.rows }), [{ id: '1', taken: '2026-11-01 00:30:00' }, { id: '2', taken: '2026-04-05 03:30:00' }]);
+  assert.match(planDates(shots, { mode: 'shift' }).warnings[0], /how far/);
+});
+
+test('sets one date for all, optionally keeping each time of day', () => {
+  const { planDates } = globalThis.FlickrBulk;
+  const shots = [{ id: '1', title: 'a', taken: '2026-10-31 23:30:15' }, { id: '2', title: 'b', taken: '' }];
+  const plan = planDates(shots, { mode: 'set', when: '2026-11-04T10:05' });
+  assert.deepEqual(plan.rows.map(row => row.to), ['2026-11-04 10:05:00', '2026-11-04 10:05:00']);
+  const keep = planDates(shots, { mode: 'set', when: '2026-11-04T10:05', keepTime: true });
+  assert.equal(keep.rows[0].to, '2026-11-04 23:30:15');
+  const future = planDates(shots, { mode: 'set', when: '2999-01-01T00:00' }, Date.UTC(2026, 11, 4));
+  assert.equal(future.rows[0].error, 'That’s in the future.');
+  assert.equal(future.changed, 0);
+});
+
+test('flags suspicious dates and duplicate uploads', () => {
+  const { dateProblem, duplicateIds, attention } = globalThis.FlickrBulk;
+  const now = Date.UTC(2026, 11, 4);
+  assert.equal(dateProblem({ taken: '1970-01-01 00:00:12' }, now), 'Camera clock reset (1970)');
+  assert.equal(dateProblem({ taken: '2027-06-01 10:00:00' }, now), 'Date is in the future');
+  assert.equal(dateProblem({ taken: '2026-11-20 10:00:00', uploaded: Date.UTC(2026, 10, 1) / 1000 }, now), 'Taken after it was uploaded');
+  assert.equal(dateProblem({ taken: '2026-11-01 10:00:00', takenUnknown: true }, now), 'No date taken');
+  assert.equal(dateProblem({ taken: '2026-11-01 10:00:00', uploaded: Date.UTC(2026, 10, 2) / 1000 }, now), '');
+  assert.equal(attention.dateIssue({ taken: '' }), true);
+  const ids = duplicateIds([
+    { id: '1', title: 'Sunset', taken: '2026-11-01 18:00:00' }, { id: '2', title: 'sunset ', taken: '2026-11-01 18:00:00' },
+    { id: '3', title: 'Sunset', taken: '2026-11-02 18:00:00' }, { id: '4', title: '', taken: '2026-11-01 18:00:00' },
+    { id: '5', title: '', taken: '2026-11-01 18:00:00' },
+  ]);
+  assert.deepEqual([...ids], ['1', '2']);
+});
+
+test('search understands words, phrases, fields, exclusions, dates and number ranges', () => {
+  const { parseSearch, matchesSearch } = globalThis.FlickrBulk;
+  const library = [
+    { id: '1', title: 'ZMO-001', description: 'Opening night on the main stage', tags: ['smash', 'cosplay'], taken: '2026-11-04 10:00:00' },
+    { id: '2', title: 'ZMO-010', description: 'Blurry crowd shot', tags: ['smash'], taken: '2026-11-05 12:00:00' },
+    { id: '3', title: 'zmo_050', description: '', tags: ['sealife'], taken: '2026-10-01 09:00:00' },
+    { id: '4', title: 'Sunset at Bondi', description: 'Golden hour', tags: [], taken: '2025-12-31 19:00:00' },
+    { id: '5', title: 'Lunch 10:30', description: '', tags: [], taken: '2026-11-04 10:30:00', takenUnknown: true },
+  ];
+  const find = query => library.filter(photo => matchesSearch(photo, parseSearch(query))).map(photo => photo.id);
+  assert.deepEqual(find(''), ['1', '2', '3', '4', '5']);
+  assert.deepEqual(find('zmo'), ['1', '2', '3']);
+  assert.deepEqual(find('"opening night"'), ['1']);
+  assert.deepEqual(find('smash -blurry'), ['1']);
+  assert.deepEqual(find('tag:cosplay'), ['1']);
+  assert.deepEqual(find('tag:"Sea Life"'), ['3'], 'tag search uses Flickr’s clean form');
+  assert.deepEqual(find('sea'), ['3'], 'plain words match tags too');
+  assert.deepEqual(find('desc:golden'), ['4']);
+  assert.deepEqual(find('title:bondi'), ['4']);
+  assert.deepEqual(find('taken:2026-11'), ['1', '2'], 'an unknown date taken never matches');
+  assert.deepEqual(find('after:2026-11-05'), ['2']);
+  assert.deepEqual(find('before:2026'), ['4']);
+  assert.deepEqual(find('zmo-001..zmo-010'), ['1', '2']);
+  assert.deepEqual(find('ZMO-005..050'), ['2', '3'], 'range ignores - vs _ and case');
+  assert.deepEqual(find('-zmo-001..zmo-010'), ['3', '4', '5']);
+  assert.deepEqual(find('10:30'), ['5'], 'unknown prefixes are plain words');
+});

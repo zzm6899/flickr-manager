@@ -24,7 +24,14 @@ if [ -z "$major" ] || [ "$major" -lt 22 ]; then
   exit 1
 fi
 
-"$node" flickr-server.mjs --open
-status=$?
+# Exit code 75 means an update was installed: start the new version without opening another tab.
+open="--open"
+while :; do
+  "$node" flickr-server.mjs $open
+  status=$?
+  open=""
+  [ "$status" -eq 75 ] || break
+  echo "Restarting Flickr Manager after the update..."
+done
 [ "$status" -ne 0 ] && pause
 exit $status

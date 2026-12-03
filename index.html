@@ -35,7 +35,11 @@
       <div><strong id="accountName">Sample library</strong><small id="accountHint">Not signed in</small></div>
       <button id="connect" class="button subtle">Log in</button>
     </div>
-    <button id="credentialSettings" class="button subtle">API settings</button>
+    <div class="side-footer">
+      <button id="credentialSettings" class="button subtle">API settings</button>
+      <button id="updatePill" class="update-pill" type="button" hidden></button>
+      <button id="versionButton" class="version-link" type="button" title="Check for updates">Flickr Manager</button>
+    </div>
   </aside>
   <main id="workspace" tabindex="-1">
     <header class="topbar">
@@ -81,19 +85,31 @@
         <p id="gridReorderError" role="alert" hidden></p>
       </section>
       <div class="toolbar" id="photoToolbar">
-        <label class="search"><span aria-hidden="true">⌕</span><input id="query" type="search" placeholder="Search photo titles…" aria-label="Search photo titles"></label>
+        <label class="search"><span aria-hidden="true">⌕</span><input id="query" type="search" placeholder="Search titles, descriptions and tags…" aria-label="Search photos" aria-describedby="searchTipsHint"><button class="search-help" type="button" id="searchHelp" aria-label="Search tips" title="Search tips">?</button></label>
+        <span id="searchTipsHint" hidden>Try tag:name, "exact phrase", -word, taken:2026-11 or zmo-010..zmo-050.</span>
         <select id="sort" aria-label="Sort photos"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="title">Title A–Z</option><option value="album" hidden>Album order</option></select>
         <select id="filter" aria-label="Filter by visibility"><option value="">Any visibility</option><option value="public">Public</option><option value="private">Private</option><option value="friends">Friends</option><option value="family">Family</option><option value="friends-family">Friends and family</option></select>
-        <select id="attention" aria-label="Needs attention"><option value="">All photos</option><option value="noDescription">No description</option><option value="noTags">No tags</option><option value="camera">Camera filenames</option><option value="untitled">No title</option></select>
+        <select id="attention" aria-label="Needs attention"><option value="">All photos</option><option value="noDescription">No description</option><option value="noTags">No tags</option><option value="camera">Camera filenames</option><option value="untitled">No title</option><option value="dateIssue">Date problems</option><option value="duplicates">Possible duplicates</option></select>
         <button class="chip filter-chip" id="tagFilterChip" type="button" hidden></button>
         <button class="button" id="selectMatching">Select all matching</button>
+        <button class="button" id="selectMode" type="button" aria-pressed="false" title="Click photos to select them instead of opening them">Select mode</button>
       </div>
       <div class="selection" id="selectionBar" hidden>
-        <div class="selection-summary"><strong id="selectionCount"></strong><button class="button subtle" id="clear" title="Clear selection (Esc)">Clear</button></div>
+        <div class="selection-summary">
+          <div class="selection-thumbs" id="selectionThumbs" aria-hidden="true"></div>
+          <div class="selection-text"><strong id="selectionCount"></strong><small id="selectionHidden" hidden></small></div>
+          <div class="selection-tools">
+            <button class="button subtle" id="showSelected" type="button" aria-pressed="false">Show selected only</button>
+            <button class="button subtle" id="invertSelection" type="button" title="Select the matching photos that aren’t selected, and clear the rest">Invert</button>
+            <button class="button subtle" id="clear" type="button" title="Clear selection (Esc)">Clear</button>
+          </div>
+        </div>
         <div class="selection-actions">
           <div class="action-group" role="group" aria-label="Edit photo details">
             <button class="button" id="renamePhotos">Rename…</button>
             <button class="button" id="editDetails">Descriptions &amp; tags…</button>
+            <button class="button" id="editEach">Edit one by one…</button>
+            <button class="button" id="editDates">Dates…</button>
             <button class="button" id="changeVisibility">Visibility…</button>
           </div>
           <div class="action-group" role="group" aria-label="Albums">
@@ -106,7 +122,7 @@
           <button class="button danger" id="delete">Delete…</button>
         </div>
       </div>
-      <div class="result-row" id="photoResultRow"><span><span id="resultCount" role="status"></span> <span class="hint" id="selectHint">Tip: Shift-click to select a range, Ctrl-click to pick several.</span></span><div class="row"><button class="button subtle" id="activity" hidden>View activity</button><button class="button" id="stopWork" hidden>Stop after current</button></div></div>
+      <div class="result-row" id="photoResultRow"><span><span id="resultCount" role="status"></span> <span class="hint" id="selectHint">Tip: Shift-click selects a range, Ctrl-click picks several, or turn on Select mode.</span></span><div class="row"><button class="button subtle" id="activity" hidden>View activity</button><button class="button" id="stopWork" hidden>Stop after current</button></div></div>
       <div class="work-status" id="workStatus" hidden><p id="workMessage" role="status"></p><progress id="workProgress" aria-label="Operation progress"></progress><p id="uploadStats" hidden></p></div>
       <section class="queued-uploads" id="queuedUploads" aria-labelledby="queuedUploadsTitle" hidden>
         <div class="row"><strong id="queuedUploadsTitle">Waiting uploads</strong><button class="button" id="continueUploads" hidden>Resume queue</button></div>

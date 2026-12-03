@@ -136,9 +136,8 @@
     const separator = separators[spec.separator] ?? '\n';
     const rows = photos.map((photo, index) => {
       const from = String(photo.description ?? '').replace(/\r\n?/g, '\n');
-      const text = fillTokens(String(spec.text ?? '').replace(/\r\n?/g, '\n'), {
-        n: String(index + 1), title: String(photo.title ?? ''), date: takenDate(photo),
-      });
+      const raw = String(spec.text ?? '').replace(/\r\n?/g, '\n');
+      const text = spec.literal ? raw : fillTokens(raw, {n: String(index + 1), title: String(photo.title ?? ''), date: takenDate(photo)});
       let to = from;
       if (mode === 'replace') to = text;
       if (mode === 'clear') to = '';
@@ -157,10 +156,11 @@
   }
 
   // Merges planned title, description and tag changes into the request shape the server expects.
-  function buildEdits({titles = [], descriptions = [], addTags = []} = {}) {
+  function buildEdits({titles = [], descriptions = [], dates = [], addTags = []} = {}) {
     const edits = new Map();
     const entry = id => edits.get(id) || edits.set(id, {id}).get(id);
     for (const row of titles) if (row.changed) entry(row.id).title = row.to;
+    for (const row of dates) if (row.changed) entry(row.id).taken = row.to;
     for (const row of descriptions) if (row.changed) entry(row.id).description = row.to;
     if (addTags.length) for (const row of descriptions.length ? descriptions : titles) if (!row.error) entry(row.id).addTags = addTags;
     return [...edits.values()];
@@ -210,7 +210,138 @@
     noTags: photo => Array.isArray(photo.tags) && photo.tags.length === 0,
   };
 
+  // Dates taken are camera wall-clock times ("2026-11-04 10:30:00") with no time zone, so all the
+  // arithmetic happens in UTC to stay clear of daylight saving jumps on this computer.
+  function parseTaken(value) {
+    const match = /^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}):(\d{2})(?::(\d{2}))?$/.exec(String(value ?? '').trim());
+    if (!match) return null;
+    const [year, month, day, hour, minute, second] = match.slice(1).map(value => Number(value ?? 0));
+    const date = new Date(Date.UTC(year, month - 1, day, hour, minute, second));
+    if (date.getUTCFullYear() !== year || date.getUTCMonth() !== month - 1 || date.getUTCDate() !== day || hour > 23 || minute > 59 || second > 59) return null;
+    return date;
+  }
+
+  const two = value => String(value).padStart(2, '0');
+  const formatTaken = date => `${date.getUTCFullYear()}-${two(date.getUTCMonth() + 1)}-${two(date.getUTCDate())} ` +
+    `${two(date.getUTCHours())}:${two(date.getUTCMinutes())}:${two(date.getUTCSeconds())}`;
+
+  function takenProblem(date, now) {
+    if (date.getUTCFullYear() < 1826) return 'That’s before photography existed.';
+    if (date.getTime() > now + 86400000) return 'That’s in the future.';
+    return '';
+  }
+
+  // Shifts every date by the same amount (a wrong camera clock) or sets one date for all.
+  function planDates(photos, spec, now = Date.now()) {
+    const warnings = [];
+    const shift = spec.mode !== 'set';
+    const sign = Number(spec.direction) < 0 ? -1 : 1;
+    const minutes = sign * ((Number(spec.days) || 0) * 1440 + (Number(spec.hours) || 0) * 60 + (Number(spec.minutes) || 0));
+    const target = shift ? null : parseTaken(spec.when);
+    if (shift && !minutes) warnings.push('Enter how far to move the dates.');
+    if (!shift && !target) warnings.push('Choose a date and time.');
+    const rows = photos.map((photo, index) => {
+      const from = photo.takenUnknown ? '' : String(photo.taken ?? '');
+      const current = parseTaken(from);
+      let next = null, error = '';
+      if (shift) {
+        if (!current) error = 'No date taken to move.';
+        else next = new Date(current.getTime() + minutes * 60000);
+      } else if (target) {
+        next = new Date(target);
+        if (spec.keepTime && current) next.setUTCHours(current.getUTCHours(), current.getUTCMinutes(), current.getUTCSeconds());
+      }
+      if (next && !error) error = takenProblem(next, now);
+      const to = next && !error ? formatTaken(next) : from;
+      return {id: photo.id, position: index + 1, title: String(photo.title ?? ''), from, to, changed: !error && Boolean(next) && to !== from, error};
+    });
+    return {rows, warnings, changed: rows.filter(row => row.changed).length, errors: rows.filter(row => row.error).length};
+  }
+
+  // Why a photo's date taken looks wrong, or '' when it looks fine.
+  function dateProblem(photo, now = Date.now()) {
+    const date = photo.takenUnknown ? null : parseTaken(photo.taken);
+    if (!date) return 'No date taken';
+    if (photo.taken.startsWith('1970-01-01')) return 'Camera clock reset (1970)';
+    if (date.getUTCFullYear() < 1900) return 'Before 1900';
+    if (date.getTime() > now + 86400000) return 'Date is in the future';
+    if (photo.uploaded && date.getTime() > photo.uploaded * 1000 + 86400000) return 'Taken after it was uploaded';
+    return '';
+  }
+
+  // Photos sharing a title and an exact date taken are almost always the same shot uploaded twice.
+  function duplicateIds(photos) {
+    const groups = new Map();
+    for (const photo of photos) {
+      const title = String(photo.rawTitle ?? photo.title ?? '').trim().toLowerCase();
+      if (!title || photo.takenUnknown || !photo.taken) continue;
+      const key = title + '\n' + photo.taken;
+      groups.set(key, [...(groups.get(key) || []), photo.id]);
+    }
+    return new Set([...groups.values()].filter(ids => ids.length > 1).flat());
+  }
+  attention.dateIssue = photo => Boolean(dateProblem(photo));
+
+  // Search syntax:
+  //   sunset bondi        every word must appear in the title, description or tags
+  //   "opening night"     an exact phrase
+  //   -blurry             leave out photos containing a word (works with any form below)
+  //   title: desc: tag:   look in one place only, e.g. tag:cosplay or title:"day one"
+  //   taken:2026-11       taken in that year, month or day; before: and after: work too
+  //   zmo-010..zmo-050    numbered titles in a range (zmo-010..050 works as well)
+  const searchFields = {title: 'title', desc: 'description', description: 'description', tag: 'tag', tags: 'tag', taken: 'taken', before: 'before', after: 'after'};
+  const stemKey = value => String(value).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const tagKey = value => String(value).toLowerCase().replace(/[^\p{L}\p{N}:=]/gu, '');
+
+  function parseSearch(query) {
+    const terms = [];
+    const pattern = /(-?)(?:([a-z]+):)?(?:"([^"]*)"?|(\S+))/gi;
+    for (const match of String(query ?? '').matchAll(pattern)) {
+      const negate = match[1] === '-';
+      let field = match[2] ? searchFields[match[2].toLowerCase()] : '';
+      let value = match[3] ?? match[4] ?? '';
+      if (match[2] && !field) value = match[2] + ':' + value; // "10:30" or "http:" is just a word
+      if (!value && !field) continue;
+      const range = !field && /^(.*?)(\d+)\.\.(.*?)(\d+)$/.exec(value);
+      if (range && (!range[3] || stemKey(range[3]) === stemKey(range[1]))) {
+        const [low, high] = [Number(range[2]), Number(range[4])].sort((a, b) => a - b);
+        terms.push({kind: 'range', negate, stem: stemKey(range[1]), low, high});
+        continue;
+      }
+      if (!value) continue;
+      terms.push({kind: field || 'any', negate, value: value.toLowerCase()});
+    }
+    return terms;
+  }
+
+  function matchesTerm(photo, term) {
+    const title = String(photo.rawTitle ?? photo.title ?? '').toLowerCase();
+    const description = String(photo.description ?? '').toLowerCase();
+    const tags = photo.tags || [];
+    const taken = photo.takenUnknown ? '' : String(photo.taken ?? '');
+    switch (term.kind) {
+      case 'range': {
+        const part = lastNumber(title);
+        return Boolean(part) && stemKey(part.stem) === term.stem && Number(part.number) >= term.low && Number(part.number) <= term.high;
+      }
+      case 'title': return title.includes(term.value);
+      case 'description': return description.includes(term.value);
+      case 'tag': return tags.includes(tagKey(term.value));
+      case 'taken': return Boolean(taken) && taken.startsWith(term.value);
+      case 'before': return Boolean(taken) && taken < term.value;
+      case 'after': return Boolean(taken) && taken >= term.value;
+      default: {
+        const key = tagKey(term.value);
+        return title.includes(term.value) || description.includes(term.value) || (Boolean(key) && tags.some(tag => tag.includes(key)));
+      }
+    }
+  }
+
+  const matchesSearch = (photo, terms) => terms.every(term => matchesTerm(photo, term) !== term.negate);
+
   root.FlickrBulk = {
+    parseSearch, matchesSearch,
+    parseTaken, formatTaken, planDates, dateProblem, duplicateIds,
     naturalCompare, lastNumber, suggestPattern, sortPhotos, fillTokens, planRename, planDescriptions,
     parseTagInput, buildEdits, titleLimit, descriptionLimit, oneEditApart, similarTagGroups, attention,
   };
