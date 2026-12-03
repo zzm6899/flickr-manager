@@ -67,16 +67,22 @@ Things to try
   selection stays while you search again.
 - New album makes an album from the selection with the order and cover you
   choose. Add to album and Move can create a new album too.
+- Stats shows all-time views, views per day, most viewed photos and where
+  views come from (these need Flickr Pro stats), plus uploads per year and
+  month, visibility, top tags, biggest albums and what needs fixing.
+- The sidebar switch picks Auto, Light or Dark. Auto follows your computer.
 - Delete shows the photos first, asks you to type delete for big batches,
   and can remove photos from just the album instead. Flickr asks for a
   separate approval the first time. Your selection is kept while you do.
 
 Updates
 -------
-When a new version is out, a button appears at the bottom of the sidebar.
-Choose it, then Update now. The app replaces its own files, keeps your
-settings and sign-in, restarts, and keeps the old files in the
-.previous-version folder. Update checks only contact GitHub.
+Flickr Manager checks GitHub when it opens and every few hours. When a new
+version is out and nothing is running, it installs it, keeps your settings
+and sign-in, restarts, and keeps the old files in the .previous-version
+folder. To update by hand, choose the version number at the bottom of the
+sidebar and untick Install updates automatically. Update checks only
+contact GitHub.
 
 Privacy
 -------
@@ -100,5 +106,8 @@ Share the folder
 Send the whole folder or ZIP. Recipients use their own API key and
 authorize their own Flickr account. Keep credentials out of anything you
 share.
+
+Montserrat is (c) The Montserrat Project Authors, under the SIL Open Font
+License in montserrat-OFL.txt.
 
 This product uses the Flickr API but is not endorsed or certified by SmugMug, Inc.

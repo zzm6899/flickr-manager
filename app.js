@@ -21,7 +21,7 @@ const samples = [
 const state = {
   configured: false, canRemember: false, remembered: false, credentialWarning: false, uploadRunning: false, bulkVisibility: false, albumReorder: false, albumCover: false,
   bulkEdit: false, staySignedIn: false, anchor: '', statusLoaded: false, tagTools: false,
-  dateEdit: false, showSelected: false, selectMode: false, tagFilter: '', tagSelected: new Set(), tagNames: null, tagsLoading: false, visibleTags: [],
+  dateEdit: false, stats: null, statsLoading: false, statsError: '', showSelected: false, selectMode: false, tagFilter: '', tagSelected: new Set(), tagNames: null, tagsLoading: false, visibleTags: [],
   connected: false, canDelete: false, loading: false, syncing: false, busy: false, stop: false,
   library: new Map(samples.map(([title, album, image], i) => {
     const id = String(i + 1);
@@ -70,6 +70,7 @@ function photoFromFlickr(photo, fallback) {
     description: photo.description !== undefined ? plain(photo.description) : fallback?.description,
     tags: photo.tags !== undefined ? String(photo.tags).split(' ').filter(Boolean) : fallback?.tags,
     taken: photo.datetaken || fallback?.taken || '',
+    views: photo.views !== undefined ? Number(photo.views) || 0 : fallback?.views,
     takenUnknown: photo.datetakenunknown !== undefined ? Number(photo.datetakenunknown) === 1 : fallback?.takenUnknown
   };
 }
@@ -141,12 +142,14 @@ function render() {
   const reorder = state.reorder;
   const unfiled = state.view === 'unfiled' && !album;
   const tagsView = state.view === 'tags' && !album && !reorder;
-  $('heading').textContent = album?.title || (tagsView ? 'Tags' : unfiled ? 'Not in an album' : 'All photos');
+  const statsView = state.view === 'stats' && !album && !reorder;
+  $('heading').textContent = album?.title || (statsView ? 'Stats' : tagsView ? 'Tags' : unfiled ? 'Not in an album' : 'All photos');
   $('breadcrumb').textContent = (album ? 'Albums / ' : 'Library / ') + $('heading').textContent;
   $('context').textContent = album ? album.description || 'Photos in this album.' :
     tagsView ? 'Every tag in your library. Rename, merge or remove a tag on all its photos at once.' :
+    statsView ? 'How your library is put together, and how people find your photos.' :
     unfiled ? 'Photos that don’t belong to an album.' : 'Browse and organize your photo library.';
-  $('query').placeholder = album ? 'Search within this album…' : 'Search photo titles…';
+  $('query').placeholder = album ? 'Search this album…' : 'Search titles, descriptions and tags…';
   $('albumTools').hidden = !album;
   const albumLink = $('viewAlbum');
   albumLink.hidden = !album?.url;
@@ -163,13 +166,15 @@ function render() {
   renderUploadQueue();
   renderGridReorder();
   $('tagsPanel').hidden = !tagsView;
-  $('photoToolbar').hidden = tagsView || Boolean(reorder);
-  $('grid').hidden = $('resultCount').hidden = tagsView;
-  if (tagsView) $('selectHint').hidden = true;
-  if (tagsView) {
+  $('statsPanel').hidden = !statsView;
+  $('photoToolbar').hidden = tagsView || statsView || Boolean(reorder);
+  $('grid').hidden = $('resultCount').hidden = tagsView || statsView;
+  if (tagsView || statsView) {
+    $('selectHint').hidden = true;
     state.matches = [];
     $('loadMore').hidden = $('selectionBar').hidden = true;
-    renderTags();
+    if (tagsView) renderTags();
+    else renderStats();
     return;
   }
   const query = $('query').value.trim().toLowerCase();
@@ -259,6 +264,7 @@ async function browse(view, albumId = '') {
   $('filter').value = '';
   $('attention').value = '';
   if (view === 'tags') { state.tagSelected.clear(); loadTagNames(); }
+  if (view === 'stats') { loadStats(); loadTagNames(); }
   $('sort').value = albumId ? 'album' : 'new';
   resetSelection();
   drawAlbums();
@@ -1097,7 +1103,7 @@ async function loadTagNames(force = false) {
     showError('Couldn’t load tag spellings. ' + error.message);
   } finally {
     state.tagsLoading = false;
-    if (state.view === 'tags') render();
+    if (['tags', 'stats'].includes(state.view)) render();
   }
 }
 
@@ -1145,6 +1151,212 @@ function renderTags() {
   $('removeTags').disabled = busy;
   $('refreshTags').disabled = busy || !state.connected;
 }
+
+// Stats: library figures are worked out here; view counts come from Flickr's stats (Flickr Pro).
+const percent = (part, whole) => whole ? (part / whole * 100).toFixed(1) + '%' : '0.0%';
+const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const dayLabel = date => new Date(date + 'T00:00:00Z').toLocaleDateString(undefined, {weekday:'short', day:'numeric', month:'short', timeZone:'UTC'});
+
+async function loadStats(force = false) {
+  if (!state.connected || state.statsLoading || (state.stats && !force)) return;
+  state.statsLoading = true;
+  state.statsError = '';
+  if (state.view === 'stats') render();
+  try {
+    state.stats = await api('/api/stats' + (force ? '?force=1' : ''));
+  } catch (error) {
+    state.statsError = error.message;
+  } finally {
+    state.statsLoading = false;
+    if (state.view === 'stats') render();
+  }
+}
+
+function deltaBadge(now, before, label) {
+  if (!before && !now) return '';
+  if (!before) return `<span class="delta up">▲ new ${esc(label)}</span>`;
+  const change = (now - before) / before * 100;
+  if (Math.abs(change) < 0.05) return `<span class="delta flat">● no change ${esc(label)}</span>`;
+  return `<span class="delta ${change > 0 ? 'up' : 'down'}">${change > 0 ? '▲' : '▼'} ${Math.abs(change).toFixed(1)}% ${esc(label)}</span>`;
+}
+
+const kpi = (label, value, note = '') => `<div class="kpi"><span class="kpi-label">${esc(label)}</span><span class="kpi-value">${value}</span>${note}</div>`;
+
+// Vertical bars. Each bar may carry a role class (prior, history, muted) and a label shown above it.
+function columns(items, {labelAll = false} = {}) {
+  const max = Math.max(1, ...items.map(item => item.value));
+  const labelled = new Set(labelAll ? items.map((_, index) => index) :
+    [items.findIndex(item => item.value === max), items.length - 1]);
+  return `<div class="columns">${items.map((item, index) => {
+    const height = item.value / max * 100;
+    return `<div class="col ${item.role || ''}" role="img" aria-label="${esc(item.tip)}" data-tip="${esc(item.tip)}" style="--h:${height}%">
+      <div class="bar" style="height:${height}%"></div>${labelled.has(index) && item.value ? `<span class="value">${count(item.value)}</span>` : ''}</div>`;
+  }).join('')}</div><div class="col-labels" aria-hidden="true">${items.map(item => `<span>${esc(item.label)}</span>`).join('')}</div>`;
+}
+
+function hbars(items, action = '') {
+  const max = Math.max(1, ...items.map(item => item.value));
+  return `<ul class="hbars">${items.map(item => `<li class="hbar" data-tip="${esc(item.tip || item.name + ': ' + count(item.value))}">
+    ${action ? `<button type="button" class="name" data-${action}="${esc(item.key)}" title="${esc(item.name)}">${esc(item.name)}</button>` : `<span class="name" title="${esc(item.name)}">${esc(item.name)}</span>`}
+    <span class="track"><span class="fill" style="display:block;width:${item.value / max * 100}%"></span></span>
+    <span class="num">${count(item.value)}</span></li>`).join('')}</ul>`;
+}
+
+const panel = (eyebrow, title, finding, body, wide = false) =>
+  `<article class="panel${wide ? ' span-2' : ''}"><h3><small>${esc(eyebrow)}</small>${esc(title)}</h3>${finding ? `<p class="finding">${finding}</p>` : ''}${body}</article>`;
+
+function renderStats() {
+  const photos = [...state.library.values()];
+  const total = photos.length;
+  const stats = state.stats;
+  const now = new Date();
+  const thisYear = now.getFullYear();
+  $('statsUpdated').textContent = !state.connected ? 'Sample library' : state.statsLoading ? 'Loading stats from Flickr…' :
+    stats?.fetched ? 'Views updated ' + new Date(stats.fetched).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : '';
+  $('refreshStats').hidden = !state.connected;
+  $('refreshStats').disabled = state.statsLoading;
+
+  // Headline numbers.
+  const daily = stats?.daily || [];
+  const yesterday = daily.at(-1)?.views || 0, dayBefore = daily.at(-2)?.views || 0;
+  const libraryViews = photos.reduce((sum, photo) => sum + (photo.views || 0), 0);
+  const checks = {...Bulk.attention, duplicates: (dupes => photo => dupes.has(photo.id))(Bulk.duplicateIds(photos))};
+  const attentionCount = photos.filter(photo => Object.values(checks).some(check => check(photo))).length;
+  $('statsKpis').innerHTML = [
+    kpi('Photos', count(total), `<span class="kpi-note">${count(state.albums.length)} ${state.albums.length === 1 ? 'album' : 'albums'} · ${count(state.unfiled.size)} not in an album</span>`),
+    stats?.available ? kpi('All-time views', count(stats.totals.all), `<span class="kpi-note">${count(stats.totals.photos)} on photos · ${count(stats.totals.photostream)} on your photostream</span>`) :
+      kpi('Photo views', count(libraryViews), '<span class="kpi-note">Added up from your photos</span>'),
+    stats?.available ? kpi('Views yesterday', count(yesterday), deltaBadge(yesterday, dayBefore, 'vs the day before')) : '',
+    kpi('Need attention', count(attentionCount), `<span class="kpi-note">${percent(attentionCount, total)} of photos have something to fix</span>`),
+  ].join('');
+
+  const panels = [];
+  // Views over time, from Flickr.
+  if (!state.connected) {
+    panels.push(panel('Views', 'How people find your photos', '', '<p class="panel-empty">Log in to see views from Flickr. <button class="button" type="button" data-stats-login>Log in to Flickr</button></p>', true));
+  } else if (state.statsLoading && !stats) {
+    panels.push(panel('Views', 'Views over the last 14 days', '', '<p class="panel-empty">Getting your stats from Flickr…</p>', true));
+  } else if (state.statsError || stats && !stats.available) {
+    panels.push(panel('Views', 'Views from Flickr', '', `<p class="panel-empty">${esc(state.statsError || stats.reason)}</p>`, true));
+  } else if (stats) {
+    const recent = daily.slice(-7).reduce((sum, day) => sum + day.views, 0);
+    const earlier = daily.slice(0, 7).reduce((sum, day) => sum + day.views, 0);
+    const finding = earlier ? `${count(recent)} views in the last 7 days, ${recent >= earlier ? 'up' : 'down'} ${Math.abs((recent - earlier) / earlier * 100).toFixed(1)}% on the week before.` : `${count(recent)} views in the last 7 days.`;
+    panels.push(panel('Views · last 14 days', 'Views per day', finding,
+      columns(daily.map((day, index) => ({value: day.views, label: String(Number(day.date.slice(-2))), tip: `${dayLabel(day.date)}: ${count(day.views)} views`, role: index < 7 ? 'muted' : ''}))) +
+      '<p class="note">Faded bars are the week before. Flickr counts days from midnight GMT and keeps 28 days.</p>', true));
+    const popular = stats.popular.length ? stats.popular : [...photos].filter(photo => photo.views).sort((a, b) => b.views - a.views).slice(0, 12);
+    panels.push(panel('Views · all time', 'Most viewed photos', popular.length ? `“${esc(popular[0].title || 'Untitled')}” leads with ${count(popular[0].views)} views.` : '',
+      popular.length ? `<div class="popular">${popular.map(photo => {
+        const owner = state.library.get(photo.id)?.owner;
+        const image = photo.thumb ? `<img src="${esc(photo.thumb)}" alt="" loading="lazy">` : '<span class="thumb-blank"></span>';
+        const caption = `<figcaption><b>${count(photo.views)} views</b><span>${esc(photo.title || 'Untitled')}</span></figcaption>`;
+        return owner ? `<figure><a href="https://www.flickr.com/photos/${encodeURIComponent(owner)}/${encodeURIComponent(photo.id)}" target="_blank" rel="noopener noreferrer">${image}</a>${caption}</figure>` : `<figure>${image}${caption}</figure>`;
+      }).join('')}</div>` : '<p class="panel-empty">No views recorded yet.</p>'));
+    panels.push(panel('Views · ' + dayLabel(stats.domainsDate), 'Where views came from', stats.domains.length ? `Most views came from ${esc(stats.domains[0].name)}.` : '',
+      stats.domains.length ? hbars(stats.domains.map(domain => ({name: domain.name, value: domain.views}))) : '<p class="panel-empty">No referrers were recorded for that day.</p>'));
+  }
+
+  // Uploads per year, highlighting this year and last year.
+  const years = new Map();
+  for (const photo of photos) if (photo.uploaded) {
+    const year = new Date(photo.uploaded * 1000).getFullYear();
+    years.set(year, (years.get(year) || 0) + 1);
+  }
+  const yearList = [...years].sort((a, b) => a[0] - b[0]).slice(-8);
+  const thisYearCount = years.get(thisYear) || 0, lastYearCount = years.get(thisYear - 1) || 0;
+  panels.push(panel('Library · by year', 'Photos uploaded each year',
+    yearList.length ? `${count(thisYearCount)} uploaded in ${thisYear}${lastYearCount ? `, compared with ${count(lastYearCount)} in ${thisYear - 1}` : ''}.` : '',
+    yearList.length ? columns(yearList.map(([year, value]) => ({value, label: String(year), tip: `${year}: ${count(value)} photos`,
+      role: year === thisYear ? '' : year === thisYear - 1 ? 'prior' : 'history'})), {labelAll:true}) : '<p class="panel-empty">No upload dates yet.</p>'));
+
+  // Uploads in each of the last 12 months.
+  const months = Array.from({length:12}, (_, index) => {
+    const date = new Date(thisYear, now.getMonth() - 11 + index, 1);
+    return {key: date.getFullYear() + '-' + date.getMonth(), month: date.getMonth(), year: date.getFullYear(), value: 0};
+  });
+  for (const photo of photos) if (photo.uploaded) {
+    const date = new Date(photo.uploaded * 1000);
+    const slot = months.find(month => month.key === date.getFullYear() + '-' + date.getMonth());
+    if (slot) slot.value++;
+  }
+  const busiest = months.reduce((best, month) => month.value > best.value ? month : best, months[0]);
+  panels.push(panel('Library · last 12 months', 'Uploads per month', busiest.value ? `Your busiest month was ${monthNames[busiest.month]} ${busiest.year}, with ${count(busiest.value)} uploads.` : 'No uploads in the last 12 months.',
+    columns(months.map(month => ({value: month.value, label: monthNames[month.month].slice(0, 1), tip: `${monthNames[month.month]} ${month.year}: ${count(month.value)} uploads`})))));
+
+  // Who can see the photos: one 100% bar, with a legend that carries the numbers.
+  const shares = [['public', 'Public'], ['friends', 'Friends'], ['family', 'Family'], ['friends-family', 'Friends and family'], ['private', 'Private']]
+    .map(([key, name], index) => ({key, name, color:`var(--cat-${index + 1})`, value: photos.filter(photo => photo.privacy === key).length}));
+  const top = shares.reduce((best, share) => share.value > best.value ? share : best, shares[0]);
+  panels.push(panel('Library · visibility', 'Who can see your photos', total ? `${percent(top.value, total)} of your photos are ${top.name.toLowerCase()}.` : '',
+    `<div class="stack" role="img" aria-label="${esc(shares.map(share => share.name + ' ' + percent(share.value, total)).join(', '))}">${shares.filter(share => share.value).map(share =>
+      `<span style="flex:${share.value};background:${share.color}" data-tip="${esc(share.name)}: ${count(share.value)} (${percent(share.value, total)})"></span>`).join('')}</div>
+    <ul class="legend">${shares.map(share => `<li><i style="background:${share.color}"></i><span>${esc(share.name)}</span><b>${count(share.value)}</b><span>${percent(share.value, total)}</span></li>`).join('')}</ul>`));
+
+  // Tags and albums, each opening what they describe.
+  const tags = tagStats().sort((a, b) => b.count - a.count).slice(0, 10);
+  panels.push(panel('Library · tags', 'Most used tags', tags.length ? `“${esc(tags[0].name)}” is on ${count(tags[0].count)} photos.` : '',
+    tags.length ? hbars(tags.map(tag => ({key: tag.clean, name: tag.name, value: tag.count})), 'stats-tag') : '<p class="panel-empty">No tags yet.</p>'));
+  const albums = [...state.albums].map(album => ({...album, size: Number(album.photos) || 0})).sort((a, b) => b.size - a.size).slice(0, 8);
+  panels.push(panel('Library · albums', 'Biggest albums', albums.length ? `“${esc(albums[0].title)}” is the biggest, with ${count(albums[0].size)} photos.` : '',
+    albums.length ? hbars(albums.map(album => ({key: album.id, name: album.title, value: album.size})), 'stats-album') : '<p class="panel-empty">No albums yet.</p>'));
+
+  // Library health, each row jumping to the matching filter.
+  const health = [
+    ['noDescription', 'No description'], ['noTags', 'No tags'], ['untitled', 'No title'], ['camera', 'Camera filenames'],
+    ['dateIssue', 'Date problems'], ['duplicates', 'Possible duplicates'],
+  ].map(([key, name]) => ({key, name, value: photos.filter(checks[key]).length}));
+  const worst = health.reduce((best, row) => row.value > best.value ? row : best, health[0]);
+  panels.push(panel('Library · health', 'What needs fixing', worst.value ? `${count(worst.value)} photos (${percent(worst.value, total)}) have ${worst.name.toLowerCase()}.` : 'Nothing needs fixing. Nice and tidy.',
+    `<ul class="health">${health.map(row => `<li><span>${esc(row.name)}</span><b>${count(row.value)}</b>${row.value ? `<button class="button" type="button" data-health="${row.key}">Show</button>` : '<span></span>'}</li>`).join('')}
+      <li><span>Not in an album</span><b>${count(state.unfiled.size)}</b>${state.unfiled.size ? '<button class="button" type="button" data-health="unfiled">Show</button>' : '<span></span>'}</li></ul>`));
+  $('statsGrid').innerHTML = panels.join('');
+}
+
+$('statsGrid').onclick = event => {
+  const target = event.target;
+  if (target.closest('[data-stats-login]')) return connectPrompt();
+  const tag = target.closest('[data-stats-tag]');
+  if (tag) return openTag(tag.dataset.statsTag);
+  const album = target.closest('[data-stats-album]');
+  if (album) return browse('all', album.dataset.statsAlbum);
+  const health = target.closest('[data-health]');
+  if (!health) return;
+  if (health.dataset.health === 'unfiled') return browse('unfiled');
+  browse('all').then(() => { $('attention').value = health.dataset.health; render(); });
+};
+$('refreshStats').onclick = () => loadStats(true);
+
+// One tooltip for every chart mark that has data-tip.
+document.addEventListener('pointermove', event => {
+  const mark = event.target.closest?.('#statsPanel [data-tip]');
+  const tip = $('chartTip');
+  if (!mark) { tip.hidden = true; return; }
+  tip.textContent = mark.dataset.tip;
+  tip.hidden = false;
+  const x = Math.min(event.clientX + 14, window.innerWidth - tip.offsetWidth - 8);
+  const y = event.clientY - tip.offsetHeight - 12;
+  tip.style.left = x + 'px';
+  tip.style.top = (y < 8 ? event.clientY + 18 : y) + 'px';
+});
+
+// Theme: Auto follows the computer's setting; Light and Dark are remembered on this computer.
+const themeKey = 'flickrManager.theme';
+const darkQuery = matchMedia('(prefers-color-scheme: dark)');
+function applyTheme(choice) {
+  if (choice === 'light' || choice === 'dark') document.documentElement.dataset.theme = choice;
+  else document.documentElement.dataset.theme = darkQuery.matches ? 'dark' : 'light';
+  for (const option of document.querySelectorAll('input[name=theme]')) option.checked = option.value === choice;
+}
+let themeChoice = 'system';
+try { themeChoice = localStorage.getItem(themeKey) || 'system'; } catch {}
+applyTheme(themeChoice);
+darkQuery.addEventListener('change', () => { if (themeChoice === 'system') applyTheme('system'); });
+for (const option of document.querySelectorAll('input[name=theme]')) option.onchange = () => {
+  themeChoice = option.value;
+  try { localStorage.setItem(themeKey, themeChoice); } catch {}
+  applyTheme(themeChoice);
+};
 
 function openTag(clean) {
   if (state.busy || state.syncing) return;
@@ -2309,6 +2521,49 @@ async function checkForUpdate(force = false) {
   return update;
 }
 
+// Automatic updates are on unless switched off in the updates dialog (remembered in this browser).
+const autoUpdateKey = 'flickrManager.autoUpdate';
+const failedUpdateKey = 'flickrManager.autoUpdateFailed';
+const stored = key => { try { return localStorage.getItem(key); } catch { return null; } };
+const store = (key, value) => { try { value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch {} };
+const autoUpdateOn = () => stored(autoUpdateKey) !== 'off';
+// Only update when nothing would be lost: no task, no upload waiting in this tab, no dialog open.
+const idleForUpdate = () => !state.busy && !state.uploadRunning && !waitingUploads.length && !pausedUpload && !modal.open && !state.reorder;
+
+async function installAndRestart(update) {
+  if (state.busy || state.uploadRunning) throw Error('Wait for the current task or upload to finish before updating.');
+  const from = state.version;
+  await api('/api/update', {});
+  dialog('Updating Flickr Manager', '<p>Installing version ' + esc(update.latest) + ' and restarting. This takes a few seconds.</p><progress aria-label="Restarting"></progress>');
+  $('cancelDialog').disabled = $('closeDialog').disabled = true;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    try {
+      const status = await api('/api/status');
+      if (status.version && status.version !== from) {
+        try { sessionStorage.setItem('flickrManager.updatedTo', status.version); } catch {}
+        location.reload();
+        return;
+      }
+    } catch {}
+  }
+  $('cancelDialog').disabled = $('closeDialog').disabled = false;
+  $('dialogBody').innerHTML = '<p>The update is installed. Close the Flickr Manager window that’s running in the background and open ' + launcher() + ' again to finish.</p>';
+}
+
+async function maybeAutoUpdate() {
+  const update = state.update;
+  if (!autoUpdateOn() || !update?.newer || !update.canInstall || !idleForUpdate()) return;
+  if (stored(failedUpdateKey) === update.latest) return; // tried and failed already; the button still works
+  try {
+    await installAndRestart(update);
+  } catch (error) {
+    store(failedUpdateKey, update.latest);
+    if (modal.open) modal.close();
+    showError('Couldn’t update to ' + update.latest + ' automatically. ' + error.message + ' Use the update button to try again.');
+  }
+}
+
 function updatesDialog() {
   const update = state.update;
   const current = state.version || update?.current || '';
@@ -2319,25 +2574,18 @@ function updatesDialog() {
       ${update.canInstall ? '<p>Updating replaces the app files, keeps your settings and saved sign-in, and restarts Flickr Manager. Your previous version is kept in the <code>.previous-version</code> folder.</p>' :
         `<p>${esc(update.reason)}</p>`}` :
     `<p>You’re on the latest version (${esc(current)}).</p>${notes}`;
-  const footer = `<div class="row">${link ? `<a class="button" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${update?.download ? 'Download ' + esc(update.download.name) : 'Open on GitHub'} ↗</a>` : ''}
+  const footer = `<label class="remember"><input type="checkbox" id="autoUpdateToggle" ${autoUpdateOn() ? 'checked' : ''}>
+      <span>Install updates automatically<small>Checks GitHub when Flickr Manager opens and every few hours, and only updates when nothing is running.</small></span></label>
+    <div class="row">${link ? `<a class="button" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${update?.download ? 'Download ' + esc(update.download.name) : 'Open on GitHub'} ↗</a>` : ''}
     <button type="button" class="button subtle" id="checkAgain">Check again</button><span id="updateStatus" role="status"></span></div>`;
   dialog('Flickr Manager updates', body + footer, update?.newer && update.canInstall ? 'Update now' : '', async () => {
-    if (state.busy || state.uploadRunning) throw Error('Wait for the current task or upload to finish before updating.');
-    const from = state.version;
-    await api('/api/update', {});
-    $('dialogBody').innerHTML = '<p>Restarting Flickr Manager with version ' + esc(update.latest) + '…</p><progress aria-label="Restarting"></progress>';
-    $('submitDialog').hidden = true;
-    $('cancelDialog').disabled = $('closeDialog').disabled = true;
-    for (let attempt = 0; attempt < 40; attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      try {
-        const status = await api('/api/status');
-        if (status.version && status.version !== from) { location.reload(); return; }
-      } catch {}
-    }
-    $('cancelDialog').disabled = $('closeDialog').disabled = false;
-    $('dialogBody').innerHTML = '<p>The update is installed. Close the Flickr Manager window that’s running in the background and open ' + launcher() + ' again to finish.</p>';
+    store(failedUpdateKey, null);
+    await installAndRestart(update);
   }, true);
+  $('autoUpdateToggle').onchange = event => {
+    store(autoUpdateKey, event.target.checked ? null : 'off');
+    showNotice(event.target.checked ? 'Updates will install automatically.' : 'Automatic updates are off. The update button still shows new versions.', 'success');
+  };
   $('checkAgain').onclick = async () => {
     $('checkAgain').disabled = true;
     $('updateStatus').textContent = 'Checking…';
@@ -2385,7 +2633,11 @@ if (location.protocol !== 'file:') {
     state.statusLoaded = true;
     state.version = status.version || '';
     $('versionButton').textContent = state.version ? 'Version ' + state.version : 'Check for updates';
-    checkForUpdate();
+    checkForUpdate().then(maybeAutoUpdate);
+    setInterval(() => checkForUpdate().then(maybeAutoUpdate), 3 * 60 * 60 * 1000);
+    let updatedTo = '';
+    try { updatedTo = sessionStorage.getItem('flickrManager.updatedTo') || ''; sessionStorage.removeItem('flickrManager.updatedTo'); } catch {}
+    if (updatedTo) showNotice('Updated to Flickr Manager ' + updatedTo + '.', 'success');
     $('accountHint').textContent = state.configured ? 'API key ready · not signed in' : 'Not signed in';
     renderWelcome();
     if (signIn?.error) authProblem(signIn.error, signIn.kind);

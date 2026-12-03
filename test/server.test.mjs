@@ -8,7 +8,7 @@ before(async () => { server = await startServer(); });
 after(async () => { await server?.stop(); });
 
 test('serves the app and its scripts', async () => {
-  for (const path of ['/', '/app.js', '/bulk-edit.js', '/style.css', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png']) {
+  for (const path of ['/', '/app.js', '/bulk-edit.js', '/style.css', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/montserrat.woff2', '/montserrat-ext.woff2']) {
     const response = await server.request(path);
     assert.equal(response.status, 200, path);
   }
@@ -168,6 +168,20 @@ test('tag actions validate their input', async () => {
   ]) assert.equal((await server.request('/api/tags', { body })).status, 400, JSON.stringify(body));
 });
 
+test('stats combine all-time totals, 14 days, popular photos and referrers', async () => {
+  const stats = await (await server.request('/api/stats')).json();
+  assert.equal(stats.available, true);
+  assert.equal(stats.totals.all, 12345);
+  assert.equal(stats.totals.albums, 600);
+  assert.equal(stats.daily.length, 14);
+  assert.match(stats.daily[13].date, /^\d{4}-\d{2}-\d{2}$/);
+  assert.ok(stats.daily.every(day => day.views > 0));
+  assert.ok(stats.popular.length > 0 && stats.popular[0].views >= stats.popular.at(-1).views);
+  assert.deepEqual(stats.domains.map(domain => domain.name), ['flickr.com', 'google.com', 'smash.org.au']);
+  const library = await (await server.request('/api/library')).json();
+  assert.ok(library.photos.some(photo => Number(photo.views) > 0), 'photos carry view counts');
+});
+
 test('POST requests from another origin are refused', async () => {
   const response = await fetch(server.origin + '/api/bulk-edit', {
     method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example', Cookie: `flickr_session=${server.jar.get('flickr_session')}` },
@@ -182,6 +196,18 @@ test('logging out ends the session', async () => {
   const status = await (await server.request('/api/status')).json();
   assert.equal(status.connected, false);
   assert.equal((await server.request('/api/library')).status, 401);
+});
+
+test('an account without stats gets a clear reason, not an error', async () => {
+  await server.stop();
+  server = await startServer({ dir: server.dir, env: { MOCK_NO_STATS: '1' } });
+  await signIn(server, { key: VALID_KEY, secret: VALID_SECRET });
+  const response = await server.request('/api/stats');
+  assert.equal(response.status, 200);
+  const stats = await response.json();
+  assert.equal(stats.available, false);
+  assert.match(stats.reason, /Flickr Pro/);
+  assert.deepEqual(stats.popular, []);
 });
 
 test('an offline PC gets a readable error instead of "fetch failed"', async () => {
