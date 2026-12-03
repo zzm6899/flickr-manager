@@ -495,8 +495,18 @@ async function tagAction(body, session) {
       const add = () => flickr('flickr.photos.addTags', { photo_id: id, tags: encodeTags([to]) }, session);
       // A spelling change keeps the same clean form, so the old tag has to go before Flickr accepts the new one.
       if (action === 'remove') await remove();
-      else if (sameTag) { await remove(); await add(); }
-      else { await add(); await remove(); }
+      else if (sameTag) {
+        await remove();
+        try {
+          await add();
+        } catch (error) {
+          // Put the original spelling back so a failed rename never loses the tag.
+          const original = encodeTags(matches.map(tag => tag.raw || plain(tag)));
+          try { await flickr('flickr.photos.addTags', { photo_id: id, tags: original }, session); }
+          catch (restoreError) { throw fail(`${error.message} The original tag could not be put back: ${restoreError.message}`, 502); }
+          throw error;
+        }
+      } else { await add(); await remove(); }
       done++;
     } catch (error) {
       errors.push(`${id}: ${error.message}`);

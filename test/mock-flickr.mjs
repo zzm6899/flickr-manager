@@ -2,7 +2,7 @@
 //   node --import ./test/mock-flickr.mjs flickr-server.mjs
 // It replaces fetch for flickr.com hosts, checks OAuth signatures and keeps a small in-memory library.
 // MOCK_STATE_FILE persists the library between restarts; MOCK_OFFLINE, MOCK_REVOKE_TOKENS and
-// MOCK_FAIL_PHOTO simulate outages, revoked sign-ins and per-photo failures.
+// MOCK_FAIL_PHOTO / MOCK_FAIL_ADD_TAG simulate outages, revoked sign-ins and per-photo failures.
 import { createHmac } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
@@ -130,6 +130,7 @@ function rest(params) {
     return json({ stat: 'ok' });
   }
   if (method === 'flickr.photos.addTags') {
+    if (process.env.MOCK_FAIL_ADD_TAG && parseTags(params.get('tags')).includes(process.env.MOCK_FAIL_ADD_TAG)) return failure(1, 'Tag rejected');
     // Like Flickr, a tag whose clean form is already on the photo is ignored.
     for (const tag of parseTags(params.get('tags'))) if (!target.tags.some(old => clean(old) === clean(tag))) target.tags.push(tag);
     save();

@@ -214,8 +214,13 @@ function render() {
   renderSelection();
 }
 
-function resetSelection() {
+function clearSelection() {
   state.selected.clear();
+  state.anchor = '';
+}
+
+function resetSelection() {
+  clearSelection();
   state.limit = pageSize;
 }
 
@@ -500,7 +505,7 @@ async function runWork(label, total, run, destination) {
     const accounted = processedCount(report);
     report.skipped = Math.max(0, total - accounted);
     state.activity = report;
-    state.selected.clear();
+    clearSelection();
     $('activity').hidden = false;
     $('stopWork').hidden = true;
     if (state.connected) {
@@ -1168,6 +1173,7 @@ function cancelGridOrder() {
   if (!draft || draft.saving) return;
   endGridDrag();
   state.selected = draft.originalSelection;
+  state.anchor = '';
   state.reorder = null;
   render();
   $('reorderAlbum').focus();
@@ -1658,7 +1664,7 @@ $('resetGridOrder').onclick = () => {
 };
 $('clearGridSelection').onclick = () => {
   if (!state.reorder || state.reorder.saving) return;
-  state.selected.clear();
+  clearSelection();
   render();
   $('gridAlbumOrder').focus();
 };
@@ -1753,10 +1759,11 @@ $('loadMore').onclick = () => {
   render();
   $('grid').querySelectorAll('.thumb')[previous]?.focus();
 };
-$('clear').onclick = () => { state.selected.clear(); render(); $('selectMatching').focus(); };
+$('clear').onclick = () => { clearSelection(); render(); $('selectMatching').focus(); };
 $('selectMatching').onclick = () => {
   const clear = state.matches.every(photo => state.selected.has(photo.id));
   state.selected = new Set(clear ? [] : state.matches.map(p => p.id));
+  state.anchor = '';
   render();
 };
 let shiftPick = false;
@@ -1870,7 +1877,7 @@ document.addEventListener('keydown', event => {
     return;
   }
   if (event.key === 'Escape' && state.selected.size && !state.busy && !state.reorder) {
-    state.selected.clear();
+    clearSelection();
     render();
     return;
   }
@@ -1882,6 +1889,7 @@ document.addEventListener('keydown', event => {
   } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && state.matches.length && !state.busy && !state.loading) {
     event.preventDefault();
     state.selected = new Set(state.matches.map(photo => photo.id));
+    state.anchor = '';
     render();
     showNotice(count(state.selected.size) + ' photos selected. Press Esc to clear.');
   } else if (event.key === '/' && !event.ctrlKey && !event.metaKey && !state.reorder) {

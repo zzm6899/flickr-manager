@@ -127,6 +127,16 @@ test('removes a tag from photos', async () => {
   assert.deepEqual(server.flickr().photos[6].tags, ['Sea Life']);
 });
 
+test('a failed spelling change puts the original tag back', async () => {
+  await server.stop();
+  server = await startServer({ dir: server.dir, env: { MOCK_FAIL_ADD_TAG: 'SMASH' } });
+  await signIn(server, { key: VALID_KEY, secret: VALID_SECRET });
+  const result = await (await server.request('/api/tags', { body: { action: 'rename', from: 'smash', to: 'SMASH', photoIds: ['5000'] } })).json();
+  assert.equal(result.done, 0);
+  assert.match(result.errors[0], /^5000: Tag rejected/);
+  assert.ok(server.flickr().photos[0].tags.includes('smash'), 'original tag restored');
+});
+
 test('tag actions validate their input', async () => {
   for (const body of [
     { action: 'rename', from: 'smash', to: '', photoIds: ['5000'] },
