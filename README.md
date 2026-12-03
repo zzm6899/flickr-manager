@@ -20,6 +20,8 @@ I built Flickr Manager so I could type part of a photo title in a large album an
 - **Albums.** Create an album from a selection with the cover and order you choose, add or move photos (including into a new album), set covers, and drag to reorder.
 - **Upload** files or whole folders into an existing or new album, with speed, time remaining and resume.
 - **Delete safely.** Deleting shows the photos first, asks you to type *delete* for big batches, and offers to just remove them from the album instead.
+- **Stats.** All-time views, views per day for the last two weeks, your most viewed photos and where views come from (these need Flickr Pro stats). Alongside them: uploads per year and month, who can see your photos, top tags, biggest albums, and a list of what needs fixing that jumps straight to those photos.
+- **Light and dark.** The app follows your computer's light or dark setting, or you can pick one at the bottom of the sidebar.
 - **Stay up to date.** The app checks GitHub for new versions and can update itself.
 
 ## Set it up
@@ -106,6 +108,7 @@ When a new version is out, a button appears at the bottom of the sidebar. Choose
 - **Port in use.** The app tries 8765, then 8766, then any free port, and shows the address it picked.
 - **Signed out after a restart.** Tick **Remember on this computer** when you log in. The saved sign-in only works in the browser you logged in with.
 - **Can't delete photos.** Flickr asks for a separate approval the first time you delete. Your selection is kept while you approve it.
+- **Stats say they're turned off.** View stats need Flickr Pro, and you switch them on from your Stats page on flickr.com. The library charts work without them.
 
 ## Privacy
 
@@ -118,5 +121,7 @@ You'll need Node.js 22 or newer. There are no npm dependencies.
 - Run it: `node flickr-server.mjs --open`
 - Test it: `node --test test/*.test.mjs`. The tests use a stand-in for Flickr and GitHub, so they need no account or network.
 - Release it: set the version in `version.json`, then push a matching tag such as `v1.1.0`. GitHub Actions runs the tests, then builds ZIPs for Windows and macOS with Node.js bundled. It also builds the app-only ZIP and `SHA256SUMS.txt` the updater installs from.
+
+Montserrat is © The Montserrat Project Authors, bundled under the SIL Open Font License (see `montserrat-OFL.txt`).
 
 This product uses the Flickr API but is not endorsed or certified by SmugMug, Inc.

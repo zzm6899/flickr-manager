@@ -39,7 +39,7 @@ const uploadUrl = 'https://up.flickr.com/services/upload/';
 const pendingTokens = new Map();
 const sessions = new Map();
 const reorderingAlbums = new Set();
-const extras = 'url_sq,url_t,url_m,url_z,url_l,date_upload,date_taken,media,description,tags';
+const extras = 'url_sq,url_t,url_m,url_z,url_l,date_upload,date_taken,media,description,tags,views';
 const uploadLimit = 100 * 1024 * 1024;
 const deviceCookieAge = 365 * 24 * 60 * 60;
 
@@ -549,6 +549,48 @@ async function tagAction(body, session) {
   return { done, errors };
 }
 
+// Flickr keeps daily stats for 28 days, with days starting at midnight GMT.
+const statsDay = daysAgo => new Date(Date.now() - daysAgo * 86400000).toISOString().slice(0, 10);
+const statsCache = new Map();
+
+async function viewStats(session, force) {
+  const cached = statsCache.get(session.userId);
+  if (!force && cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.stats;
+  const views = value => Number(value?.views) || 0;
+  // Each part can fail on its own (no Pro, stats turned off, an outage) without hiding the rest.
+  const attempt = async task => {
+    try { return { ok: true, value: await task() }; }
+    catch (error) { return { ok: false, code: error.flickrCode || 0, error: error.message }; }
+  };
+  const days = Array.from({ length: 14 }, (_, index) => statsDay(14 - index));
+  const [totals, daily, popular, domains] = await Promise.all([
+    attempt(async () => (await flickr('flickr.stats.getTotalViews', {}, session)).stats),
+    attempt(() => Promise.all(days.map(async date => {
+      try { return { date, views: views((await flickr('flickr.stats.getTotalViews', { date }, session)).stats?.total) }; }
+      catch (error) { if (error.flickrCode === 2) return { date, views: 0 }; throw error; }
+    }))),
+    attempt(async () => asArray((await flickr('flickr.stats.getPopularPhotos', { sort: 'views', per_page: 12, extras: 'url_m,url_q' }, session)).photos?.photo)
+      .map(photo => ({ id: String(photo.id), title: plain(photo.title), thumb: photo.url_m || photo.url_q || '', views: Number(photo.stats?.views) || 0,
+        favorites: Number(photo.stats?.favorites) || 0, comments: Number(photo.stats?.comments) || 0 }))),
+    attempt(async () => asArray((await flickr('flickr.stats.getPhotostreamDomains', { date: statsDay(1), per_page: 10 }, session)).domains?.domain)
+      .map(domain => ({ name: plain(domain.name) || String(domain.name || ''), views: Number(domain.views) || 0 }))),
+  ]);
+  const disabled = !totals.ok && totals.code === 1;
+  const stats = {
+    available: totals.ok,
+    reason: totals.ok ? '' : disabled ? 'Flickr stats are turned off for this account. They need Flickr Pro, and you switch them on from your Stats page on flickr.com.' : totals.error,
+    totals: totals.ok ? { all: views(totals.value?.total), photos: views(totals.value?.photos), photostream: views(totals.value?.photostream),
+      albums: views(totals.value?.sets), galleries: views(totals.value?.galleries), collections: views(totals.value?.collections) } : null,
+    daily: daily.ok ? daily.value : [],
+    popular: popular.ok ? popular.value : [],
+    domains: domains.ok ? domains.value : [],
+    domainsDate: statsDay(1),
+    fetched: new Date().toISOString(),
+  };
+  if (totals.ok) statsCache.set(session.userId, { at: Date.now(), stats });
+  return stats;
+}
+
 async function addPhoto(albumId, id, session) {
   try {
     await flickr('flickr.photosets.addPhoto', { photoset_id: albumId, photo_id: id }, session);
@@ -722,7 +764,7 @@ const updateRepo = 'zzm6899/flickr-manager';
 const updateAsset = 'Flickr-Manager-app-only.zip';
 const appFiles = new Set(['index.html', 'app.js', 'bulk-edit.js', 'style.css', 'flickr-server.mjs', 'manifest.webmanifest',
   'icon.svg', 'icon-192.png', 'icon-512.png', 'README.txt', 'README.md', 'version.json', 'flickr-credentials.ps1',
-  'start-flickr.ps1', 'Start Flickr Manager.cmd', 'Start Flickr Manager.command']);
+  'start-flickr.ps1', 'Start Flickr Manager.cmd', 'Start Flickr Manager.command', 'montserrat.woff2', 'montserrat-OFL.txt']);
 const restartCode = 75;
 let updateCache = null;
 let installing = false;
@@ -885,6 +927,7 @@ const files = {
   '/icon.svg': ['icon.svg', 'image/svg+xml'],
   '/icon-192.png': ['icon-192.png', 'image/png'],
   '/icon-512.png': ['icon-512.png', 'image/png'],
+  '/montserrat.woff2': ['montserrat.woff2', 'font/woff2'],
 };
 
 const clearDevice = () => cookie('flickr_device', '', 0, 'Strict');
@@ -935,7 +978,7 @@ async function handle(req, res) {
   if (method === 'GET' && Object.hasOwn(files, path)) {
     const [name, contentType] = files[path];
     const file = await readFile(new URL(name, import.meta.url));
-    res.writeHead(200, { 'Content-Type': contentType });
+    res.writeHead(200, { 'Content-Type': contentType, ...(name.endsWith('.woff2') ? { 'Cache-Control': 'max-age=31536000' } : {}) });
     return res.end(file);
   }
   if (method === 'GET' && path === '/api/status') {
@@ -970,6 +1013,7 @@ async function handle(req, res) {
       bulkEdit: true,
       tagTools: true,
       dateEdit: true,
+      stats: true,
       version: appVersion,
       name: session?.name || '',
       canDelete: session?.perms === 'delete',
@@ -1102,6 +1146,7 @@ async function handle(req, res) {
   if (method === 'POST' && path === '/api/photo') return reply(res, 200, await editPhoto(await json(req), session));
   if (method === 'POST' && path === '/api/albums') return reply(res, 200, await albumAction(await json(req, 768 * 1024), session));
   if (method === 'POST' && path === '/api/organize') return reply(res, 200, await organize(await json(req), session));
+  if (method === 'GET' && path === '/api/stats') return reply(res, 200, await viewStats(session, url.searchParams.get('force') === '1'));
   if (method === 'GET' && path === '/api/tags') return reply(res, 200, { tags: await userTags(session) });
   if (method === 'POST' && path === '/api/tags') {
     const body = await json(req);

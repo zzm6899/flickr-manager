@@ -25,7 +25,7 @@ function initialState() {
   const photos = titles.map((title, i) => ({
     id: String(5000 + i), title, description: i === 0 ? 'Opening ceremony' : '', tags: tags[i],
     ispublic: i % 3 ? 1 : 0, isfriend: 0, isfamily: 0, dateupload: 1795600000 + i * 3600,
-    datetaken: `2026-11-${String(20 - i).padStart(2, '0')} 10:00:00`,
+    datetaken: `2026-11-${String(20 - i).padStart(2, '0')} 10:00:00`, views: (i * 37 + 5) % 200,
   }));
   // A photo Flickr has no date for, and a second upload of an existing photo.
   photos.push({ ...photos[7], id: '5008', title: 'Mystery shot', tags: [], datetaken: '2026-11-25 09:00:00', datetakenunknown: 1, dateupload: 1795700000 });
@@ -65,7 +65,7 @@ function photoListItem(photo) {
     id: photo.id, owner: USER.nsid, secret: 'abc', server: '1', farm: 1, title: photo.title,
     ispublic: photo.ispublic, isfriend: photo.isfriend, isfamily: photo.isfamily,
     dateupload: String(photo.dateupload), datetaken: photo.datetaken, datetakenunknown: String(photo.datetakenunknown || 0), media: 'photo',
-    description: { _content: photo.description }, tags: photo.tags.map(clean).join(' '),
+    description: { _content: photo.description }, tags: photo.tags.map(clean).join(' '), views: String(photo.views ?? 0),
     url_m: thumb(photo.title.slice(0, 12), Number(photo.id)), url_l: thumb(photo.title.slice(0, 12), Number(photo.id)),
   };
 }
@@ -103,6 +103,22 @@ function rest(params) {
       id: album.id, title: { _content: album.title }, description: { _content: album.description },
       photos: album.photos.length, primary: album.photos[0],
     }))));
+  }
+  // MOCK_NO_STATS stands in for an account without Flickr Pro stats.
+  if (method.startsWith('flickr.stats.') && process.env.MOCK_NO_STATS === '1') return failure(1, 'User does not have stats');
+  if (method === 'flickr.stats.getTotalViews') {
+    const date = params.get('date');
+    if (!date) return json({ stats: { total: { views: 12345 }, photos: { views: 9800 }, photostream: { views: 1900 }, sets: { views: 600 }, galleries: { views: 40 }, collections: { views: 5 } }, stat: 'ok' });
+    const day = Number(date.slice(-2));
+    return json({ stats: { total: { views: 20 + (day * 7) % 30 }, photos: { views: 10 }, photostream: { views: 5 }, sets: { views: 2 } }, stat: 'ok' });
+  }
+  if (method === 'flickr.stats.getPopularPhotos') {
+    const top = [...db.photos].sort((a, b) => (b.views || 0) - (a.views || 0)).slice(0, Number(params.get('per_page')) || 10);
+    return json(paged('photos', 'photo', top.map(photo => ({ ...photoListItem(photo), stats: { views: photo.views || 0, comments: 1, favorites: 2 } }))));
+  }
+  if (method === 'flickr.stats.getPhotostreamDomains') {
+    if (!params.get('date')) return failure(3, 'Invalid date');
+    return json({ domains: { page: 1, pages: 1, perpage: 10, total: 3, domain: [{ name: 'flickr.com', views: 120 }, { name: 'google.com', views: 34 }, { name: 'smash.org.au', views: 12 }] }, stat: 'ok' });
   }
   const album = () => db.albums.find(item => item.id === params.get('photoset_id'));
   if (method === 'flickr.photosets.create') {

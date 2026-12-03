@@ -6,7 +6,8 @@
   <meta name="page-type" content="software">
   <meta name="site-kind" content="software">
   <meta name="description" content="Organize, upload and edit your Flickr photos from one local workspace.">
-  <meta name="theme-color" content="#202c27">
+  <meta name="theme-color" content="#F94F8E">
+  <meta name="color-scheme" content="light dark">
   <title>Flickr Manager</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="icon" href="./icon.svg" type="image/svg+xml">
@@ -24,6 +25,7 @@
       <button class="nav" data-view="all"><span><span aria-hidden="true">▦</span> All photos</span><span id="allCount"></span></button>
       <button class="nav" data-view="unfiled"><span><span aria-hidden="true">◇</span> Not in an album</span><span id="unfiledCount"></span></button>
       <button class="nav" data-view="tags"><span><span aria-hidden="true">#</span> Tags</span><span id="tagCount"></span></button>
+      <button class="nav" data-view="stats"><span><span aria-hidden="true">▥</span> Stats</span><span></span></button>
     </div>
     <div class="side-section album-section" id="albumsPanel">
       <div class="section-title"><h2>Albums</h2><button class="square" id="newAlbum" aria-label="Create album" title="Create album">+</button></div>
@@ -36,6 +38,11 @@
       <button id="connect" class="button subtle">Log in</button>
     </div>
     <div class="side-footer">
+      <div class="theme-toggle" role="radiogroup" aria-label="Colour theme">
+        <label><input type="radio" name="theme" value="system" checked> Auto</label>
+        <label><input type="radio" name="theme" value="light"> Light</label>
+        <label><input type="radio" name="theme" value="dark"> Dark</label>
+      </div>
       <button id="credentialSettings" class="button subtle">API settings</button>
       <button id="updatePill" class="update-pill" type="button" hidden></button>
       <button id="versionButton" class="version-link" type="button" title="Check for updates">Flickr Manager</button>
@@ -141,10 +148,15 @@
         <div class="result-row"><span id="tagResultCount" role="status"></span></div>
         <ul class="tag-list" id="tagList"></ul>
       </section>
+      <section class="stats-panel" id="statsPanel" aria-label="Stats" hidden>
+        <div class="stats-bar"><p class="eyebrow" id="statsUpdated"></p><button class="button" id="refreshStats" type="button">Refresh stats</button></div>
+        <div class="kpis" id="statsKpis"></div>
+        <div class="stats-grid" id="statsGrid"></div>
+      </section>
       <div class="grid" id="grid"></div>
       <button id="loadMore" class="button more" hidden>Load more</button>
     </section>
-    <footer>This product uses the Flickr API but is not endorsed or certified by SmugMug, Inc.</footer>
+    <footer>Flickr Manager by Zac Morgan · This product uses the Flickr API but is not endorsed or certified by SmugMug, Inc.</footer>
   </main>
   <dialog id="dialog" aria-labelledby="dialogTitle">
     <form id="dialogForm" method="dialog">
@@ -155,5 +167,6 @@
     </form>
   </dialog>
   <div class="notice" id="notice" role="status" hidden></div>
+  <div class="chart-tip" id="chartTip" role="tooltip" hidden></div>
 </body>
 </html>
