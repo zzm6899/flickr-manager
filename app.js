@@ -20,11 +20,14 @@ const samples = [
 ];
 const state = {
   configured: false, canRemember: false, remembered: false, credentialWarning: false, uploadRunning: false, bulkVisibility: false, albumReorder: false, albumCover: false,
+  bulkEdit: false, staySignedIn: false, anchor: '', statusLoaded: false, tagTools: false,
+  tagFilter: '', tagSelected: new Set(), tagNames: null, tagsLoading: false, visibleTags: [],
   connected: false, canDelete: false, loading: false, syncing: false, busy: false, stop: false,
   library: new Map(samples.map(([title, album, image], i) => {
     const id = String(i + 1);
     const url = 'https://images.unsplash.com/photo-' + image + '?auto=format&fit=crop&w=';
-    return [id, {id, title, album, thumb:url + '600&q=80', preview:url + '1400&q=85', uploaded:1727300000 - i * 86400, privacy:i % 3 ? 'public' : 'private'}];
+    const tags = [['coast', 'sea'], ['city', 'night'], ['mountains'], ['city', 'rain'], ['sea', 'sunset'], ['flowers'], ['desert', 'road'], [], ['city'], ['travel'], ['sea'], ['city', 'night']][i];
+    return [id, {id, title, album, thumb:url + '600&q=80', preview:url + '1400&q=85', uploaded:1727300000 - i * 86400, privacy:i % 3 ? 'public' : 'private', description:'', taken:'', tags}];
   })),
   albums: [
     {id:'coast', title:'Coastline', description:'Along the water.', photos:3},
@@ -60,20 +63,31 @@ function photoFromFlickr(photo, fallback) {
   const thumb = photo.url_m || photo.url_q || photo.url_t || photo.url_z || fallback?.thumb || original;
   return {
     id, title: plain(photo.title) || fallback?.title || 'Untitled photo',
+    rawTitle: photo.title !== undefined ? plain(photo.title) : fallback?.rawTitle ?? fallback?.title ?? '',
     owner: photo.owner || fallback?.owner,
     thumb, preview: photo.url_l || photo.url_z || fallback?.preview || thumb,
-    uploaded: Number(photo.dateupload || fallback?.uploaded || 0), privacy
+    uploaded: Number(photo.dateupload || fallback?.uploaded || 0), privacy,
+    description: photo.description !== undefined ? plain(photo.description) : fallback?.description,
+    tags: photo.tags !== undefined ? String(photo.tags).split(' ').filter(Boolean) : fallback?.tags,
+    taken: photo.datetaken || fallback?.taken || ''
   };
 }
 
+const isMac = /Mac/.test(navigator.platform || navigator.userAgent);
+const launcher = () => '<strong>Start Flickr Manager' + ((state.platform ? state.platform === 'mac' : isMac) ? '.command' : '.cmd') + '</strong>';
+const storeName = () => state.rememberIn === 'Keychain' ? 'your macOS Keychain' : 'Windows';
 const currentAlbum = () => state.albums.find(album => album.id === state.albumId);
 const photoLink = photo => photo.owner ? 'https://www.flickr.com/photos/' + encodeURIComponent(photo.owner) + '/' + encodeURIComponent(photo.id) : '';
-const showNotice = message => {
+const showNotice = (message, kind = 'info') => {
+  if (!message) return;
   clearTimeout(showNotice.timer);
   $('notice').textContent = message;
+  $('notice').className = 'notice ' + kind;
+  $('notice').setAttribute('role', kind === 'error' ? 'alert' : 'status');
   $('notice').hidden = false;
-  showNotice.timer = setTimeout(() => $('notice').hidden = true, 6500);
+  showNotice.timer = setTimeout(() => $('notice').hidden = true, kind === 'error' ? 11000 : 6500);
 };
+const showError = message => showNotice(message, 'error');
 
 function drawAlbums() {
   const query = $('albumSearch').value.trim().toLowerCase();
@@ -82,6 +96,7 @@ function drawAlbums() {
     '<p class="side-empty">' + (query ? 'No matching albums.' : 'No albums yet.') + '</p>';
   $('allCount').textContent = count(state.library.size);
   $('unfiledCount').textContent = count(state.unfiled.size);
+  $('tagCount').textContent = count(new Set([...state.library.values()].flatMap(photo => photo.tags || [])).size);
   for (const button of document.querySelectorAll('[data-view]')) {
     if (!state.albumId && button.dataset.view === state.view) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
@@ -89,13 +104,14 @@ function drawAlbums() {
 }
 
 function renderSelection() {
+  $('selectHint').hidden = state.selected.size > 0 || state.matches.length < 2;
   if (state.reorder) {
     $('selectionBar').hidden = true;
     return;
   }
   const n = state.selected.size;
   $('selectionBar').hidden = n === 0;
-  $('selectionCount').textContent = count(n) + ' selected';
+  $('selectionCount').textContent = count(n) + (n === 1 ? ' photo selected' : ' photos selected');
   $('move').hidden = !state.albumId;
   $('remove').hidden = !state.albumId;
   const album = currentAlbum();
@@ -104,7 +120,7 @@ function renderSelection() {
   cover.disabled = state.busy || state.loading || (album?.primary && state.selected.has(String(album.primary)));
   $('add').disabled = state.busy || state.loading || !state.albums.some(album => album.id !== state.albumId);
   $('move').disabled = state.busy || state.loading || state.albums.length < 2;
-  for (const id of ['changeVisibility','remove','createSelected','delete','clear']) $(id).disabled = state.busy || state.loading;
+  for (const id of ['renamePhotos','editDetails','changeVisibility','remove','createSelected','delete','clear']) $(id).disabled = state.busy || state.loading;
   const allSelected = state.matches.length && state.matches.every(photo => state.selected.has(photo.id));
   $('selectMatching').textContent = allSelected ? 'Clear matching' : 'Select all matching';
   $('selectMatching').disabled = !state.matches.length || state.busy || state.loading;
@@ -114,9 +130,11 @@ function render() {
   const album = currentAlbum();
   const reorder = state.reorder;
   const unfiled = state.view === 'unfiled' && !album;
-  $('heading').textContent = album?.title || (unfiled ? 'Not in an album' : 'All photos');
+  const tagsView = state.view === 'tags' && !album && !reorder;
+  $('heading').textContent = album?.title || (tagsView ? 'Tags' : unfiled ? 'Not in an album' : 'All photos');
   $('breadcrumb').textContent = (album ? 'Albums / ' : 'Library / ') + $('heading').textContent;
   $('context').textContent = album ? album.description || 'Photos in this album.' :
+    tagsView ? 'Every tag in your library. Rename, merge or remove a tag on all its photos at once.' :
     unfiled ? 'Photos that don’t belong to an album.' : 'Browse and organize your photo library.';
   $('query').placeholder = album ? 'Search within this album…' : 'Search photo titles…';
   $('albumTools').hidden = !album;
@@ -134,12 +152,32 @@ function render() {
   $('upload').textContent = state.uploadRunning ? 'Queue another upload' : '↑ Upload photos';
   renderUploadQueue();
   renderGridReorder();
+  $('tagsPanel').hidden = !tagsView;
+  $('photoToolbar').hidden = tagsView || Boolean(reorder);
+  $('grid').hidden = $('resultCount').hidden = tagsView;
+  if (tagsView) $('selectHint').hidden = true;
+  if (tagsView) {
+    state.matches = [];
+    $('loadMore').hidden = $('selectionBar').hidden = true;
+    renderTags();
+    return;
+  }
   const query = $('query').value.trim().toLowerCase();
   const visibility = $('filter').value;
+  const need = $('attention').value;
   const sort = $('sort').value;
   const scope = album ? state.albumPhotos : [...state.library.values()];
-  const matches = reorder ? reorder.photos : state.loading ? [] : scope.filter(p => (!unfiled || state.unfiled.has(p.id)) &&
-    (!visibility || p.privacy === visibility) && p.title.toLowerCase().includes(query));
+  const inView = p => (!unfiled || state.unfiled.has(p.id)) && (!state.tagFilter || (p.tags || []).includes(state.tagFilter));
+  for (const option of $('attention').options) {
+    if (!option.value) continue;
+    option.dataset.label ??= option.textContent;
+    option.textContent = option.dataset.label + ' (' + count(scope.filter(p => inView(p) && Bulk.attention[option.value](p)).length) + ')';
+  }
+  $('tagFilterChip').hidden = !state.tagFilter;
+  $('tagFilterChip').textContent = state.tagFilter ? 'Tagged “' + tagName(state.tagFilter) + '” ✕' : '';
+  $('tagFilterChip').setAttribute('aria-label', 'Remove tag filter ' + tagName(state.tagFilter));
+  const matches = reorder ? reorder.photos : state.loading ? [] : scope.filter(p => inView(p) &&
+    (!visibility || p.privacy === visibility) && (!need || Bulk.attention[need](p)) && p.title.toLowerCase().includes(query));
   if (!reorder) {
     if (sort === 'title') matches.sort((a,b) => a.title.localeCompare(b.title, undefined, {numeric:true}));
     if (sort === 'old') matches.sort((a,b) => a.uploaded - b.uploaded);
@@ -170,7 +208,8 @@ function render() {
       <div class="card-body"><span class="card-title" title="${title}">${title}</span><span class="card-meta">${esc(meta)}</span></div>
       ${steps}
     </article>`;
-  }).join('') || '<div class="empty">' + (state.loading ? 'Getting the photos from Flickr.' : 'No matching photos.') + '</div>';
+  }).join('') || '<div class="empty">' + (state.loading ? 'Getting the photos from Flickr.' :
+    'No matching photos.' + (query || visibility || need || state.tagFilter ? ' <button class="button" type="button" id="clearFilters">Clear search and filters</button>' : '')) + '</div>';
   $('loadMore').hidden = visible.length >= matches.length;
   renderSelection();
 }
@@ -186,9 +225,12 @@ async function browse(view, albumId = '') {
   state.view = view;
   state.albumId = albumId;
   state.albumPhotos = [];
+  state.tagFilter = '';
   state.loading = Boolean(albumId && state.connected);
   $('query').value = '';
   $('filter').value = '';
+  $('attention').value = '';
+  if (view === 'tags') { state.tagSelected.clear(); loadTagNames(); }
   $('sort').value = albumId ? 'album' : 'new';
   resetSelection();
   drawAlbums();
@@ -200,7 +242,7 @@ async function browse(view, albumId = '') {
     if (request !== state.request) return;
     state.albumPhotos = data.photo.map(p => photoFromFlickr(p, state.library.get(String(p.id))));
   } catch (error) {
-    if (request === state.request) showNotice(error.message);
+    if (request === state.request) showError(error.message);
   } finally {
     if (request === state.request) { state.loading = false; render(); }
   }
@@ -239,27 +281,71 @@ function connectPrompt() {
   credentialSettings();
 }
 
+const keyShape = {key: /^[0-9a-f]{32}$/i, secret: /^[0-9a-f]{16}$/i};
+const keyHints = {
+  key: ['Flickr API keys are 32 letters and numbers. Check you copied the whole key.', 'Looks like a Flickr API key.'],
+  secret: ['Flickr secrets are 16 letters and numbers. Check you copied the whole secret.', 'Looks like a Flickr secret.']
+};
+
 function credentialSettings() {
   if (location.protocol === 'file:') {
-    dialog('Start Flickr Manager', '<p>Double-click <strong>Start Flickr Manager.cmd</strong>. It opens the local app in your browser, where you can enter your Flickr credentials.</p>');
+    dialog('Start Flickr Manager', '<p>Double-click ' + launcher() + '. It opens the local app in your browser, where you can enter your Flickr credentials.</p>');
     return;
   }
-  const findKey = '<p><a href="https://www.flickr.com/services/apps/by/me" target="_blank" rel="noopener noreferrer">Find your API key and secret on Flickr ↗</a></p>';
-  const remember = state.canRemember ? '<label class="remember"><input type="checkbox" name="remember"> Remember on this PC</label>' : '';
+  const remember = state.canRemember ? `<label class="remember"><input type="checkbox" name="remember" ${state.remembered || !state.configured ? 'checked' : ''}>
+    <span>Remember on this computer<small>${state.rememberIn === 'Keychain' ? 'Saves the key in your macOS Keychain' : 'Saves the key encrypted for your Windows user'} and keeps you signed in after restarts.</small></span></label>` : '';
   const forget = state.configured || state.credentialWarning ?
     '<div><button type="button" id="forgetCredentials" class="button danger">Forget API credentials</button></div>' : '';
-  const status = state.credentialWarning ? '<p>Windows could not read the saved credentials. Enter them again to continue.</p>' :
-    state.remembered ? '<p>Credentials are saved for this Windows user. Enter replacement credentials below if needed.</p>' : '';
-  dialog('Flickr API settings', status + findKey +
-    '<label>API key<input name="key" maxlength="256" autocomplete="off" spellcheck="false" required></label>' +
-    '<label>API secret<input name="secret" type="password" maxlength="256" autocomplete="off" required></label>' +
-    remember + forget, 'Continue to Flickr', async form => {
-      await api('/api/credentials', { key:form.get('key'), secret:form.get('secret'), remember:form.has('remember') });
+  const status = state.credentialWarning ? '<p class="callout warn">' + esc(storeName()) + ' could not read the saved credentials. Enter them again to continue.</p>' :
+    state.remembered ? '<p class="callout">Your credentials are saved on this computer. Enter new ones below to replace them.</p>' : '';
+  dialog(state.configured ? 'Flickr API settings' : 'Log in to Flickr', status +
+    `<ol class="mini-steps">
+      <li class="active">Paste your key and secret</li><li>Approve on Flickr</li><li>Back here, signed in</li>
+    </ol>
+    <p>Find them under <a href="https://www.flickr.com/services/apps/by/me" target="_blank" rel="noopener noreferrer">your Flickr apps ↗</a>. No key yet? <a href="https://www.flickr.com/services/api/keys/" target="_blank" rel="noopener noreferrer">Request one ↗</a> (Flickr Pro required).</p>
+    <label>API key<input name="key" maxlength="256" autocomplete="off" spellcheck="false" required placeholder="32 characters" aria-describedby="keyHint"><small class="field-hint" id="keyHint" aria-live="polite"></small></label>
+    <label>API secret<span class="secret-field"><input name="secret" type="password" maxlength="256" autocomplete="off" spellcheck="false" required placeholder="16 characters" aria-describedby="secretHint"><button type="button" class="button subtle" id="toggleSecret" aria-pressed="false">Show</button></span><small class="field-hint" id="secretHint" aria-live="polite"></small></label>
+    ${remember}<small>Flickr opens next. Approve Flickr Manager there and you’ll come straight back here.</small>${forget}`, 'Continue to Flickr', async form => {
+      const key = form.get('key').trim(), secret = form.get('secret').trim();
+      if (!key || !secret) throw Error('Enter both your Flickr API key and secret.');
+      await api('/api/credentials', { key, secret, remember:form.has('remember') });
       $('dialogForm').reset();
+      $('submitDialog').textContent = 'Opening Flickr…';
       location.href = '/api/connect';
     });
+  const fields = $('dialogForm').elements;
+  const check = name => {
+    const value = fields[name].value.trim();
+    const hint = $(name + 'Hint');
+    const ok = keyShape[name].test(value);
+    hint.textContent = value ? keyHints[name][ok ? 1 : 0] : '';
+    hint.className = 'field-hint ' + (value ? ok ? 'good' : 'warn' : '');
+    if (value && !ok) fields[name].setAttribute('aria-invalid', 'true');
+    else fields[name].removeAttribute('aria-invalid');
+  };
+  for (const name of ['key', 'secret']) fields[name].oninput = () => check(name);
+  // Flickr shows "Key" and "Secret" together, so a paste of both fills both fields.
+  fields.key.onpaste = event => {
+    const text = event.clipboardData?.getData('text') || '';
+    const key = text.match(/\b[0-9a-f]{32}\b/i)?.[0];
+    const secret = text.match(/\b[0-9a-f]{16}\b/i)?.[0];
+    if (key && secret && text.trim() !== key) {
+      event.preventDefault();
+      fields.key.value = key;
+      fields.secret.value = secret;
+      check('key');
+      check('secret');
+      showNotice('Pasted the key and secret.');
+    }
+  };
+  $('toggleSecret').onclick = () => {
+    const shown = fields.secret.type === 'text';
+    fields.secret.type = shown ? 'password' : 'text';
+    $('toggleSecret').textContent = shown ? 'Show' : 'Hide';
+    $('toggleSecret').setAttribute('aria-pressed', String(!shown));
+  };
   if (forget) $('forgetCredentials').onclick = () => {
-    dialog('Forget API credentials', '<p>Remove these credentials from Flickr Manager on this PC and disconnect the current session?</p>',
+    dialog('Forget API credentials', '<p>Remove these credentials from Flickr Manager on this computer and log out?</p>',
       'Forget credentials', async () => {
         await api('/api/credentials', {action:'forget'});
         location.reload();
@@ -267,10 +353,23 @@ function credentialSettings() {
   };
 }
 
+function authProblem(message, kind) {
+  const fix = kind === 'credentials';
+  dialog('Couldn’t log in to Flickr', `<p class="callout warn">${esc(message)}</p>` +
+    (fix ? '<p>Open API settings to check your key and secret, then try again.</p>' :
+      '<p>Nothing was changed on Flickr. You can try again now.</p>'),
+    fix ? 'Check API settings' : 'Try again', () => {
+      if (fix) return credentialSettings();
+      location.href = '/api/connect';
+    });
+}
+
 let submitAction;
 const modal = $('dialog');
 function dialog(title, body, label = '', submit, wide = false) {
   $('dialogTitle').textContent = title;
+  $('dialogForm').oninput = $('dialogForm').onchange = null;
+  $('submitDialog').classList.remove('danger-fill');
   $('dialogBody').innerHTML = body;
   $('dialogError').hidden = true;
   $('submitDialog').hidden = !label;
@@ -296,7 +395,7 @@ $('dialogForm').onsubmit = async event => {
   try { await submitAction(new FormData(event.currentTarget)); }
   catch (error) {
     if (modal.open) { $('dialogError').textContent = error.message; $('dialogError').hidden = false; }
-    else showNotice(error.message);
+    else showError(error.message);
   } finally {
     $('submitDialog').disabled = $('closeDialog').disabled = $('cancelDialog').disabled = false;
   }
@@ -411,7 +510,7 @@ async function runWork(label, total, run, destination) {
     workProgress(label + ' · ' + summary(report) + (report.issues.length ? ' · See activity for details' : ''), accounted, total);
     state.busy = false;
     render();
-    showNotice(summary(report));
+    showNotice(summary(report), report.failed || report.unknown || report.skipped ? 'error' : 'success');
   }
   return report;
 }
@@ -474,7 +573,7 @@ function changeVisibility() {
   if (!state.connected) return connectPrompt();
   if (!state.bulkVisibility) {
     return dialog('Restart Flickr Manager',
-      '<p>The running launcher is an older version. Finish or stop any uploads, close the launcher window, and open <strong>Start Flickr Manager.cmd</strong> again. Log in, refresh the library, and reselect the photos you want to update.</p>');
+      '<p>The running launcher is an older version. Finish or stop any uploads, close the launcher window, and open ' + launcher() + ' again. Log in, refresh the library, and reselect the photos you want to update.</p>');
   }
   const ids = [...state.selected];
   if (!ids.length || state.busy || state.loading) return;
@@ -496,6 +595,433 @@ function changeVisibility() {
     submit.textContent = privacy.value === 'public' ? 'Make public' : 'Apply visibility';
     submit.disabled = !privacy.value;
   };
+}
+
+const Bulk = window.FlickrBulk;
+const previewLimit = 300;
+
+// Selected photos in the order they appear in the grid, with any off-screen selections after them.
+function selectedPhotos() {
+  const seen = new Set();
+  const list = [];
+  const lookup = id => state.albumPhotos.find(photo => photo.id === id) || state.library.get(id);
+  for (const photo of state.matches) if (state.selected.has(photo.id)) { list.push(photo); seen.add(photo.id); }
+  for (const id of state.selected) if (!seen.has(id) && lookup(id)) list.push(lookup(id));
+  return list.map(photo => ({...photo, title: photo.rawTitle ?? photo.title}));
+}
+
+function bulkReady() {
+  if (!state.connected) { connectPrompt(); return false; }
+  if (!state.bulkEdit) {
+    dialog('Restart Flickr Manager', '<p>The running launcher is an older version. Close the launcher window and open ' + launcher() + ' again to rename photos and edit descriptions in bulk.</p>');
+    return false;
+  }
+  return state.selected.size > 0 && !state.busy && !state.loading;
+}
+
+async function editBatches(report, edits) {
+  for (let index = 0; index < edits.length && !state.stop; index += 25) {
+    const batch = edits.slice(index, index + 25);
+    workProgress(report.label + ' · ' + count(Math.min(index + batch.length, edits.length)) + ' of ' + count(edits.length), report.done + report.failed, report.total);
+    try {
+      addResult(report, await api('/api/bulk-edit', {edits:batch}), batch.length);
+    } catch (error) {
+      if (error.httpStatus >= 400 && error.httpStatus < 500) {
+        report.failed += batch.length;
+        report.issues.push('The manager rejected this batch before sending it to Flickr. ' + error.message);
+      } else {
+        report.unknown += batch.length;
+        report.issues.push('Batch results unconfirmed. Refresh and review before retrying. ' + error.message);
+      }
+      break;
+    }
+  }
+}
+
+function previewTable(plan, columns) {
+  const rows = plan.rows.slice(0, previewLimit).map(row => `<tr class="${row.error ? 'is-error' : row.changed ? '' : 'is-same'}">
+    <td class="num">${row.position}</td>${columns(row)}</tr>`).join('');
+  const more = plan.rows.length > previewLimit ? `<p class="preview-more">…and ${count(plan.rows.length - previewLimit)} more.</p>` : '';
+  return rows ? `<table class="preview-table"><tbody>${rows}</tbody></table>${more}` : '<p class="preview-more">Nothing selected.</p>';
+}
+
+function showPlan(plan, noun) {
+  const unchanged = plan.rows.length - plan.changed - plan.errors;
+  $('previewSummary').textContent = count(plan.changed) + ' will change' +
+    (unchanged ? ' · ' + count(unchanged) + ' unchanged' : '') + (plan.errors ? ' · ' + count(plan.errors) + ' skipped' : '');
+  $('previewWarnings').hidden = !plan.warnings.length;
+  $('previewWarnings').textContent = plan.warnings.join(' ');
+  $('submitDialog').disabled = !plan.changed;
+  $('submitDialog').textContent = plan.changed ? noun(plan.changed) : 'Nothing to change';
+}
+
+const previewPane = `<section class="bulk-preview" aria-labelledby="previewHeading">
+  <div class="preview-head"><h3 id="previewHeading">Preview</h3><span id="previewSummary" role="status"></span></div>
+  <p class="callout warn" id="previewWarnings" hidden></p>
+  <div class="preview-scroll" id="previewRows"></div>
+</section>`;
+
+const findFields = prefix => `<label>Find<input name="${prefix}find" autocomplete="off" spellcheck="false"></label>
+  <label>Replace with<input name="${prefix}replace" autocomplete="off" spellcheck="false"></label>
+  <div class="row"><label class="remember"><input type="checkbox" name="${prefix}matchCase"> Match case</label>
+  <label class="remember"><input type="checkbox" name="${prefix}regex"> Regular expression</label></div>`;
+
+function renamePhotos() {
+  if (!bulkReady()) return;
+  const photos = selectedPhotos();
+  const suggestion = Bulk.suggestPattern(photos.map(photo => photo.title));
+  dialog('Rename ' + count(photos.length) + (photos.length === 1 ? ' photo' : ' photos'), `<div class="bulk-layout">
+    <div class="bulk-controls">
+      <div class="segmented" role="radiogroup" aria-label="How to rename">
+        <label><input type="radio" name="mode" value="pattern" checked> Numbered sequence</label>
+        <label><input type="radio" name="mode" value="replace"> Find and replace</label>
+      </div>
+      <fieldset class="bulk-fields" id="renamePattern">
+        <label>Name pattern<input name="pattern" value="${esc(suggestion.pattern)}" autocomplete="off" spellcheck="false">
+          <small>{n} is the number, {title} the current title, {date} the date taken. Example: <code>zmo_{n}</code></small></label>
+        <div class="field-row">
+          <label>Numbering<select name="numbering"><option value="sequence">Count up</option><option value="keep">Keep existing numbers</option></select></label>
+          <label>Start at<input name="start" type="number" value="1" min="0" max="999999999" inputmode="numeric"></label>
+          <label>Digits<input name="digits" type="number" value="${suggestion.digits}" min="1" max="8" inputmode="numeric"></label>
+        </div>
+        <label>Order<select name="order">
+          <option value="title">By current title (001, 002, 010…)</option>
+          <option value="shown">As shown in the grid</option>
+          <option value="taken">By date taken</option>
+          <option value="uploaded">By upload date</option>
+        </select></label>
+      </fieldset>
+      <fieldset class="bulk-fields" id="renameReplace" hidden disabled>
+        <div class="presets" role="group" aria-label="Quick fixes">
+          <button type="button" class="chip" data-preset="dash">- → _</button>
+          <button type="button" class="chip" data-preset="space">space → _</button>
+          <button type="button" class="chip" data-preset="ext">Remove .jpg</button>
+        </div>
+        ${findFields('')}
+      </fieldset>
+      <label>Letter case<select name="caseMode"><option value="keep">Keep as typed</option><option value="lower">lowercase</option><option value="upper">UPPERCASE</option></select></label>
+    </div>
+    ${previewPane}
+  </div>`, 'Rename', async form => {
+    const plan = planFromForm(form);
+    const edits = Bulk.buildEdits({titles:plan.rows});
+    if (!edits.length) throw Error('None of the titles would change.');
+    modal.close();
+    await runWork('Rename photos', edits.length, report => editBatches(report, edits));
+  }, true);
+
+  const form = $('dialogForm');
+  const planFromForm = data => Bulk.planRename(photos, {
+    mode: data.get('mode'), pattern: data.get('pattern'), numbering: data.get('numbering'),
+    start: data.get('start'), digits: data.get('digits'), order: data.get('order'),
+    find: data.get('find') || '', replace: data.get('replace') || '', matchCase: data.has('matchCase'),
+    regex: data.has('regex'), caseMode: data.get('caseMode')
+  });
+  const update = () => {
+    const replace = form.elements.mode.value === 'replace';
+    $('renamePattern').hidden = $('renamePattern').disabled = replace;
+    $('renameReplace').hidden = $('renameReplace').disabled = !replace;
+    form.elements.start.disabled = form.elements.numbering.value === 'keep';
+    let plan;
+    try { plan = planFromForm(new FormData(form)); }
+    catch (error) { plan = {rows:[], warnings:[error.message], changed:0, errors:0}; }
+    showPlan(plan, n => 'Rename ' + count(n) + (n === 1 ? ' photo' : ' photos'));
+    $('previewRows').innerHTML = previewTable(plan, row => `<td class="old">${esc(row.from) || '<em>Untitled</em>'}</td>
+      <td class="arrow" aria-hidden="true">→</td><td class="new">${row.error ? `<span class="row-error">${esc(row.error)}</span>` : esc(row.to)}</td>`);
+  };
+  form.oninput = form.onchange = update;
+  $('renameReplace').onclick = event => {
+    const preset = event.target.closest('[data-preset]')?.dataset.preset;
+    if (!preset) return;
+    const values = {dash:['-', '_'], space:[' ', '_'], ext:['\\.(jpe?g|png|heic|tiff?|dng|raw)$', '']}[preset];
+    form.elements.find.value = values[0];
+    form.elements.replace.value = values[1];
+    form.elements.regex.checked = preset === 'ext';
+    if (preset === 'dash') form.elements.caseMode.value = 'lower';
+    update();
+  };
+  update();
+  form.elements.pattern.focus();
+  form.elements.pattern.select();
+}
+
+function editDetails() {
+  if (!bulkReady()) return;
+  const photos = selectedPhotos();
+  if (photos.some(photo => photo.description === undefined)) {
+    return dialog('Refresh the library', '<p>Some selected photos were loaded before descriptions were available. Choose <strong>Refresh library</strong>, then select them again.</p>');
+  }
+  dialog('Edit ' + count(photos.length) + (photos.length === 1 ? ' description' : ' descriptions'), `<div class="bulk-layout">
+    <div class="bulk-controls">
+      <label>Description<select name="descMode">
+        <option value="append">Add text to the end</option>
+        <option value="prepend">Add text to the start</option>
+        <option value="replace">Replace the whole description</option>
+        <option value="findReplace">Find and replace</option>
+        <option value="clear">Clear the description</option>
+        <option value="keep">Leave descriptions unchanged</option>
+      </select></label>
+      <fieldset class="bulk-fields" id="descText">
+        <label>Text<textarea name="text" rows="4" maxlength="10000"></textarea>
+          <small>{title}, {date} and {n} are filled in for each photo.</small></label>
+        <label id="separatorField">Separate from existing text with<select name="separator">
+          <option value="blank">A blank line</option><option value="newline">A new line</option><option value="space">A space</option><option value="none">Nothing</option>
+        </select></label>
+      </fieldset>
+      <fieldset class="bulk-fields" id="descFind" hidden disabled>${findFields('')}</fieldset>
+      <label>Add tags <small>Optional. One per line or separated by commas. Existing tags stay.</small><textarea name="addTags" rows="2"></textarea></label>
+    </div>
+    ${previewPane}
+  </div>`, 'Update', async form => {
+    const {plan, tags} = planFromForm(form);
+    if (tags.length > 75 || tags.some(tag => tag.length > 200 || tag.includes('"'))) {
+      throw Error('Use up to 75 tags, with at most 200 characters and no double quotes per tag.');
+    }
+    const edits = Bulk.buildEdits({descriptions:plan.rows.map(row => row.tagsOnly ? {...row, changed:false} : row), addTags:tags});
+    if (!edits.length) throw Error('Nothing would change.');
+    modal.close();
+    await runWork('Update descriptions', edits.length, report => editBatches(report, edits));
+  }, true);
+
+  const form = $('dialogForm');
+  const planFromForm = data => {
+    const tags = Bulk.parseTagInput(data.get('addTags'));
+    const plan = Bulk.planDescriptions(photos, {
+      mode: data.get('descMode'), text: data.get('text') || '', separator: data.get('separator'),
+      find: data.get('find') || '', replace: data.get('replace') || '', matchCase: data.has('matchCase'), regex: data.has('regex')
+    });
+    if (tags.length) {
+      plan.rows = plan.rows.map(row => row.error ? row : {...row, changed: true, tagsOnly: !row.changed});
+      plan.changed = plan.rows.filter(row => row.changed).length;
+      plan.warnings = plan.warnings.filter(warning => !/^Enter (the )?text/.test(warning));
+    }
+    return {plan, tags};
+  };
+  const update = () => {
+    const mode = form.elements.descMode.value;
+    $('descText').hidden = $('descText').disabled = !['append', 'prepend', 'replace'].includes(mode);
+    $('separatorField').hidden = mode === 'replace';
+    $('descFind').hidden = $('descFind').disabled = mode !== 'findReplace';
+    let result;
+    try { result = planFromForm(new FormData(form)); }
+    catch (error) { result = {plan:{rows:[], warnings:[error.message], changed:0, errors:0}, tags:[]}; }
+    const {plan, tags} = result;
+    showPlan(plan, n => 'Update ' + count(n) + (n === 1 ? ' photo' : ' photos'));
+    const tagLine = tags.length ? `<span class="tag-add">+ ${esc(tags.join(', '))}</span>` : '';
+    $('previewRows').innerHTML = previewTable(plan, row => `<td class="desc-cell"><strong>${esc(row.title) || '<em>Untitled</em>'}</strong>
+      ${row.error ? `<span class="row-error">${esc(row.error)}</span>` :
+        row.changed && !row.tagsOnly ? `<span class="desc-new">${esc(row.to) || '<em>No description</em>'}</span>` +
+          (row.from ? `<span class="desc-old">Was: ${esc(row.from)}</span>` : '') :
+        `<span class="desc-same">${esc(row.from) || '<em>No description</em>'}</span>`}${tagLine}</td>`);
+  };
+  form.oninput = form.onchange = update;
+  update();
+  form.elements.text.focus();
+}
+
+// Flickr compares tags by their "clean" form: lower case, no spaces or punctuation.
+const cleanTag = value => String(value).toLowerCase().replace(/[^\p{L}\p{N}:=]/gu, '');
+const tagName = clean => state.tagNames?.get(clean)?.[0] || clean;
+const tagLimit = 500;
+
+function tagStats() {
+  const stats = new Map();
+  for (const photo of state.library.values()) {
+    for (const clean of photo.tags || []) {
+      const entry = stats.get(clean) || stats.set(clean, {clean, count:0, photoIds:[]}).get(clean);
+      entry.count++;
+      entry.photoIds.push(photo.id);
+    }
+  }
+  for (const entry of stats.values()) {
+    entry.raw = state.tagNames?.get(entry.clean) || [];
+    entry.name = entry.raw[0] || entry.clean;
+  }
+  return [...stats.values()];
+}
+
+async function loadTagNames(force = false) {
+  if (!state.connected || state.tagsLoading || (state.tagNames && !force)) return;
+  state.tagsLoading = true;
+  try {
+    const data = await api('/api/tags');
+    state.tagNames = new Map(data.tags.map(tag => [tag.clean, tag.raw.length ? tag.raw : [tag.clean]]));
+  } catch (error) {
+    showError('Couldn’t load tag spellings. ' + error.message);
+  } finally {
+    state.tagsLoading = false;
+    if (state.view === 'tags') render();
+  }
+}
+
+function renderTags() {
+  const query = $('tagQuery').value.trim().toLowerCase();
+  const cleanQuery = cleanTag(query);
+  const sort = $('tagSort').value;
+  const all = tagStats();
+  const matches = tag => !query || tag.name.toLowerCase().includes(query) || (cleanQuery && tag.clean.includes(cleanQuery));
+  let rows;
+  if (sort === 'similar') {
+    rows = Bulk.similarTagGroups(all).filter(group => group.some(matches))
+      .flatMap(group => group.map((tag, index) => ({...tag, first:index === 0, similar:group.filter(other => other !== tag).map(other => other.name)})));
+  } else {
+    rows = all.filter(matches).sort(sort === 'name' ? (a, b) => Bulk.naturalCompare(a.name, b.name) :
+      (a, b) => b.count - a.count || Bulk.naturalCompare(a.name, b.name));
+  }
+  for (const clean of state.tagSelected) if (!all.some(tag => tag.clean === clean)) state.tagSelected.delete(clean);
+  const shown = rows.slice(0, tagLimit);
+  state.visibleTags = shown.map(tag => tag.clean);
+  $('tagResultCount').textContent = state.loading ? 'Loading tags…' : sort === 'similar' ?
+    count(rows.length) + ' tags that look like each other' :
+    (shown.length < rows.length ? 'Showing ' + count(shown.length) + ' of ' : '') + count(rows.length) + (rows.length === 1 ? ' tag' : ' tags') +
+    (query && rows.length !== all.length ? ' matching “' + query + '”' : '');
+  const busy = state.busy || state.loading;
+  $('tagList').innerHTML = shown.map(tag => {
+    const clean = esc(tag.clean), name = esc(tag.name);
+    const extra = tag.raw.length > 1 ? `<small>Also written ${esc(tag.raw.slice(1).join(', '))}</small>` :
+      tag.similar?.length ? `<small>Looks like ${esc(tag.similar.join(', '))}</small>` : '';
+    return `<li class="tag-row${state.tagSelected.has(tag.clean) ? ' selected' : ''}${tag.first ? ' group-start' : ''}">
+      <label class="tag-pick"><input type="checkbox" data-tag-select="${clean}" aria-label="Select tag ${name}" ${state.tagSelected.has(tag.clean) ? 'checked' : ''} ${busy ? 'disabled' : ''}></label>
+      <button type="button" class="tag-name" data-tag-open="${clean}" title="Show photos tagged ${name}"><span>${name}</span>${extra}</button>
+      <span class="tag-count">${count(tag.count)} ${tag.count === 1 ? 'photo' : 'photos'}</span>
+      <span class="tag-actions"><button type="button" class="button subtle" data-tag-rename="${clean}" ${busy ? 'disabled' : ''}>Rename</button><button type="button" class="button subtle danger" data-tag-remove="${clean}" ${busy ? 'disabled' : ''}>Remove</button></span>
+    </li>`;
+  }).join('') || `<li class="empty">${state.loading ? 'Getting your tags from Flickr.' :
+    query ? 'No tags match “' + esc(query) + '”. <button class="button" type="button" id="clearTagQuery">Clear search</button>' :
+    sort === 'similar' ? 'No look-alike tags found. Nice and tidy.' :
+    'None of these photos have tags yet. <button class="button" type="button" id="tagsToPhotos">Go to All photos</button> and use <strong>Descriptions &amp; tags…</strong> to add some.'}</li>`;
+  const selected = state.tagSelected.size;
+  $('tagSelectionBar').hidden = !selected;
+  $('tagSelectionCount').textContent = count(selected) + (selected === 1 ? ' tag selected' : ' tags selected');
+  $('mergeTags').disabled = selected < 2 || busy;
+  $('mergeTags').title = selected < 2 ? 'Select two or more tags to merge them' : '';
+  $('removeTags').disabled = busy;
+  $('refreshTags').disabled = busy || !state.connected;
+}
+
+function openTag(clean) {
+  if (state.busy || state.syncing) return;
+  state.request++;
+  state.view = 'all';
+  state.albumId = '';
+  state.albumPhotos = [];
+  state.loading = false;
+  state.tagFilter = clean;
+  for (const id of ['query', 'filter', 'attention']) $(id).value = '';
+  $('sort').value = 'new';
+  resetSelection();
+  drawAlbums();
+  render();
+  $('query').focus();
+}
+
+function clearFilters() {
+  for (const id of ['query', 'filter', 'attention']) $(id).value = '';
+  state.tagFilter = '';
+  resetSelection();
+  render();
+  $('query').focus();
+}
+
+function tagReady() {
+  if (!state.connected) { connectPrompt(); return false; }
+  if (!state.tagTools) {
+    dialog('Restart Flickr Manager', '<p>The running launcher is an older version. Close the launcher window and open ' + launcher() + ' again to manage tags.</p>');
+    return false;
+  }
+  return !state.busy && !state.loading;
+}
+
+const validTag = value => value && value.length <= 200 && !/["\r\n]/.test(value);
+
+async function runTagWork(label, action, jobs) {
+  const total = jobs.reduce((sum, job) => sum + job.photoIds.length, 0);
+  await runWork(label, total, async report => {
+    for (const job of jobs) {
+      for (let index = 0; index < job.photoIds.length && !state.stop; index += 25) {
+        const photoIds = job.photoIds.slice(index, index + 25);
+        workProgress(label + ' · “' + tagName(job.from) + '”', processedCount(report), total);
+        try {
+          addResult(report, await api('/api/tags', {action, from:job.from, to:job.to, photoIds}), photoIds.length);
+        } catch (error) {
+          if (error.httpStatus >= 400 && error.httpStatus < 500) report.failed += photoIds.length;
+          else report.unknown += photoIds.length;
+          report.issues.push('“' + tagName(job.from) + '”: ' + error.message);
+          return;
+        }
+      }
+    }
+  });
+  state.tagSelected.clear();
+  await loadTagNames(true);
+}
+
+function renameTag(clean) {
+  if (!tagReady()) return;
+  const all = tagStats();
+  const tag = all.find(item => item.clean === clean);
+  if (!tag) return;
+  dialog('Rename tag', `<p>Changes “${esc(tag.name)}” on ${count(tag.count)} ${tag.count === 1 ? 'photo' : 'photos'}.</p>
+    <label>New name<input name="to" value="${esc(tag.name)}" maxlength="200" required autocomplete="off" spellcheck="false" aria-describedby="tagRenameNote"></label>
+    <p class="callout" id="tagRenameNote" hidden></p>`, 'Rename tag', async form => {
+    const to = form.get('to').trim();
+    if (!validTag(to)) throw Error('Enter a tag up to 200 characters, without double quotes.');
+    if (to === tag.name) throw Error('Enter a different name.');
+    modal.close();
+    await runTagWork('Rename tag', 'rename', [{from:tag.clean, to, photoIds:tag.photoIds}]);
+  });
+  const input = $('dialogForm').elements.to;
+  input.oninput = () => {
+    const target = all.find(item => item.clean === cleanTag(input.value.trim()) && item.clean !== tag.clean);
+    $('tagRenameNote').hidden = !target;
+    $('tagRenameNote').textContent = target ? '“' + target.name + '” already exists on ' + count(target.count) + ' photos, so the two tags will be merged.' : '';
+  };
+  input.select();
+}
+
+function mergeTags() {
+  if (!tagReady()) return;
+  const tags = tagStats().filter(tag => state.tagSelected.has(tag.clean)).sort((a, b) => b.count - a.count);
+  if (tags.length < 2) return;
+  const photos = new Set(tags.flatMap(tag => tag.photoIds)).size;
+  dialog('Merge ' + count(tags.length) + ' tags', `<p>Pick the tag to keep. The others are replaced with it on every photo (${count(photos)} photos in total).</p>
+    <fieldset class="merge-options"><legend>Keep</legend>
+      ${tags.map((tag, index) => `<label class="remember"><input type="radio" name="target" value="${esc(tag.clean)}" ${index ? '' : 'checked'}> <span>${esc(tag.name)} <small>${count(tag.count)} ${tag.count === 1 ? 'photo' : 'photos'}</small></span></label>`).join('')}
+      <label class="remember"><input type="radio" name="target" value=""> <span>A new name</span></label>
+    </fieldset>
+    <label id="mergeNameField" hidden>New tag<input name="newName" maxlength="200" autocomplete="off" spellcheck="false"></label>`, 'Merge tags', async form => {
+    const target = form.get('target');
+    const to = target ? tags.find(tag => tag.clean === target).name : form.get('newName').trim();
+    if (!validTag(to)) throw Error('Enter a tag up to 200 characters, without double quotes.');
+    const jobs = tags.filter(tag => tag.clean !== cleanTag(to) || tag.name !== to)
+      .filter(tag => tag.clean !== target)
+      .map(tag => ({from:tag.clean, to, photoIds:tag.photoIds}));
+    if (!jobs.length) throw Error('Those tags are already the same.');
+    modal.close();
+    await runTagWork('Merge tags', 'rename', jobs);
+  });
+  const form = $('dialogForm');
+  form.onchange = () => {
+    const custom = !form.elements.target.value;
+    $('mergeNameField').hidden = !custom;
+    form.elements.newName.required = custom;
+    if (custom) form.elements.newName.focus();
+  };
+}
+
+function removeTags(cleans) {
+  if (!tagReady()) return;
+  const tags = tagStats().filter(tag => cleans.includes(tag.clean));
+  if (!tags.length) return;
+  const photos = new Set(tags.flatMap(tag => tag.photoIds)).size;
+  const names = tags.slice(0, 5).map(tag => '“' + esc(tag.name) + '”').join(', ') + (tags.length > 5 ? ' and ' + count(tags.length - 5) + ' more' : '');
+  dialog(tags.length === 1 ? 'Remove tag' : 'Remove ' + count(tags.length) + ' tags',
+    `<p>Remove ${names} from ${count(photos)} ${photos === 1 ? 'photo' : 'photos'}? The photos stay, and you can’t undo this from Flickr Manager.</p>`,
+    tags.length === 1 ? 'Remove tag' : 'Remove tags', async () => {
+      modal.close();
+      await runTagWork('Remove tags', 'remove', tags.map(tag => ({from:tag.clean, photoIds:tag.photoIds})));
+    });
+  $('submitDialog').classList.add('danger-fill');
 }
 
 function editAlbum(album) {
@@ -547,7 +1073,7 @@ function reorderAlbum() {
   if (!album || state.loading || state.busy || state.reorder) return;
   if (!state.connected) return connectPrompt();
   if (!state.albumReorder) {
-    return dialog('Restart Flickr Manager', '<p>Close the old launcher and open <strong>Start Flickr Manager.cmd</strong> again to reorder albums.</p>');
+    return dialog('Restart Flickr Manager', '<p>Close the old launcher and open ' + launcher() + ' again to reorder albums.</p>');
   }
   const photos = state.albumPhotos.slice();
   if (photos.length < 2) return;
@@ -742,7 +1268,7 @@ function setAlbumCover() {
   if (!album || state.selected.size !== 1 || state.loading || state.busy) return;
   if (!state.connected) return connectPrompt();
   if (!state.albumCover) {
-    return dialog('Restart Flickr Manager', '<p>Close the old launcher and open <strong>Start Flickr Manager.cmd</strong> again to set an album cover.</p>');
+    return dialog('Restart Flickr Manager', '<p>Close the old launcher and open ' + launcher() + ' again to set an album cover.</p>');
   }
   const photo = state.albumPhotos.find(photo => state.selected.has(photo.id));
   if (!photo || String(album.primary ?? '') === photo.id) return;
@@ -1083,6 +1609,37 @@ function uploader(destination = state.albumId ? 'existing' : 'none') {
 
 for (const action of ['add','move','remove','delete']) $(action).onclick = () => photoAction(action);
 $('changeVisibility').onclick = changeVisibility;
+$('renamePhotos').onclick = renamePhotos;
+$('tagQuery').oninput = $('tagSort').onchange = () => render();
+$('refreshTags').onclick = async () => {
+  if (state.busy || state.loading) return;
+  try { await refreshLibrary(); await loadTagNames(true); } catch (error) { showError(error.message); }
+};
+$('clearTags').onclick = () => { state.tagSelected.clear(); render(); };
+$('mergeTags').onclick = mergeTags;
+$('removeTags').onclick = () => removeTags([...state.tagSelected]);
+$('tagFilterChip').onclick = () => { state.tagFilter = ''; resetSelection(); render(); $('query').focus(); };
+$('attention').onchange = () => { resetSelection(); render(); };
+$('tagList').onchange = event => {
+  const input = event.target.closest('[data-tag-select]');
+  if (!input) return;
+  if (input.checked) state.tagSelected.add(input.dataset.tagSelect);
+  else state.tagSelected.delete(input.dataset.tagSelect);
+  render();
+  $('tagList').querySelector('[data-tag-select="' + CSS.escape(input.dataset.tagSelect) + '"]')?.focus({preventScroll:true});
+};
+$('tagList').onclick = event => {
+  const target = event.target;
+  if (target.closest('#clearTagQuery')) { $('tagQuery').value = ''; render(); $('tagQuery').focus(); return; }
+  if (target.closest('#tagsToPhotos')) return browse('all');
+  const open = target.closest('[data-tag-open]');
+  if (open) return openTag(open.dataset.tagOpen);
+  const rename = target.closest('[data-tag-rename]');
+  if (rename) return renameTag(rename.dataset.tagRename);
+  const remove = target.closest('[data-tag-remove]');
+  if (remove) return removeTags([remove.dataset.tagRemove]);
+};
+$('editDetails').onclick = editDetails;
 $('newAlbum').onclick = $('createSelected').onclick = () => editAlbum();
 $('editAlbum').onclick = () => editAlbum(currentAlbum());
 $('reorderAlbum').onclick = reorderAlbum;
@@ -1129,13 +1686,14 @@ $('queuedUploadList').onclick = event => {
 $('credentialSettings').onclick = credentialSettings;
 $('connect').onclick = async () => {
   if (!state.connected) return connectPrompt();
+  if (state.busy || state.uploadRunning) return showError('Wait for the current task to finish before logging out.');
   try { await api('/api/disconnect', {}); location.reload(); }
-  catch (error) { showNotice(error.message); }
+  catch (error) { showError(error.message); }
 };
 $('refresh').onclick = async () => {
   if (state.busy || state.loading) return;
   resetSelection();
-  try { await refreshLibrary(); } catch (error) { showNotice(error.message); }
+  try { await refreshLibrary(); } catch (error) { showError(error.message); }
 };
 $('activity').onclick = () => {
   const report = pausedUpload || state.activity;
@@ -1201,18 +1759,41 @@ $('selectMatching').onclick = () => {
   state.selected = new Set(clear ? [] : state.matches.map(p => p.id));
   render();
 };
+let shiftPick = false;
+$('grid').addEventListener('click', event => {
+  if (event.target.closest('[data-select]')) shiftPick = event.shiftKey;
+}, true);
+
+// Selects or clears one photo; with range, also every photo between it and the last one picked.
+function pickPhoto(id, checked, range) {
+  const from = range && state.anchor ? state.matches.findIndex(photo => photo.id === state.anchor) : -1;
+  const to = state.matches.findIndex(photo => photo.id === id);
+  const ids = from >= 0 && to >= 0 ? state.matches.slice(Math.min(from, to), Math.max(from, to) + 1).map(photo => photo.id) : [id];
+  for (const each of ids) {
+    if (checked) state.selected.add(each);
+    else state.selected.delete(each);
+  }
+  state.anchor = id;
+  if (ids.length > 1 || state.reorder) {
+    state.limit = Math.max(state.limit, Math.max(from, to) + 1);
+    render();
+    $('grid').querySelector('[data-select="' + CSS.escape(id) + '"]')?.focus({preventScroll:true});
+    return;
+  }
+  const input = $('grid').querySelector('[data-select="' + CSS.escape(id) + '"]');
+  if (input) {
+    input.checked = checked;
+    input.closest('.card').classList.toggle('selected', checked);
+  }
+  renderSelection();
+}
+
 $('grid').onchange = event => {
   const input = event.target.closest('[data-select]');
   if (!input || state.busy) return;
-  if (input.checked) state.selected.add(input.dataset.select);
-  else state.selected.delete(input.dataset.select);
-  if (state.reorder) {
-    render();
-    $('grid').querySelector('[data-select="' + CSS.escape(input.dataset.select) + '"]')?.focus({preventScroll:true});
-    return;
-  }
-  input.closest('.card').classList.toggle('selected', input.checked);
-  renderSelection();
+  const range = shiftPick;
+  shiftPick = false;
+  pickPhoto(input.dataset.select, input.checked, range);
 };
 $('grid').onclick = event => {
   if (state.reorder) {
@@ -1220,9 +1801,21 @@ $('grid').onclick = event => {
     if (step) stepGridPhoto(step);
     return;
   }
+  if (event.target.closest('#clearFilters')) return clearFilters();
   const button = event.target.closest('[data-preview]');
-  if (button) preview(button.dataset.preview);
+  if (!button) return;
+  // Like a file manager: Ctrl/⌘-click toggles a photo and Shift-click selects a range instead of opening it.
+  if ((event.ctrlKey || event.metaKey || event.shiftKey) && !state.busy) {
+    event.preventDefault();
+    const id = button.dataset.preview;
+    pickPhoto(id, event.shiftKey ? true : !state.selected.has(id), event.shiftKey);
+    return;
+  }
+  preview(button.dataset.preview);
 };
+$('grid').addEventListener('mousedown', event => {
+  if (event.shiftKey && event.target.closest('[data-preview]')) event.preventDefault();
+});
 
 $('grid').ondragstart = event => {
   if (!state.reorder) return;
@@ -1267,20 +1860,94 @@ document.addEventListener('dragleave', event => {
 });
 window.addEventListener('blur', stopGridScroll);
 
+document.addEventListener('keydown', event => {
+  if (modal.open || event.defaultPrevented || event.altKey) return;
+  const typing = event.target.closest?.('input, textarea, select, [contenteditable]');
+  const tagsView = state.view === 'tags' && !state.albumId;
+  if (event.key === 'Escape' && tagsView && state.tagSelected.size) {
+    state.tagSelected.clear();
+    render();
+    return;
+  }
+  if (event.key === 'Escape' && state.selected.size && !state.busy && !state.reorder) {
+    state.selected.clear();
+    render();
+    return;
+  }
+  if (typing) return;
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && tagsView && state.visibleTags.length && !state.busy) {
+    event.preventDefault();
+    state.tagSelected = new Set(state.visibleTags);
+    render();
+  } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a' && state.matches.length && !state.busy && !state.loading) {
+    event.preventDefault();
+    state.selected = new Set(state.matches.map(photo => photo.id));
+    render();
+    showNotice(count(state.selected.size) + ' photos selected. Press Esc to clear.');
+  } else if (event.key === '/' && !event.ctrlKey && !event.metaKey && !state.reorder) {
+    event.preventDefault();
+    $(tagsView ? 'tagQuery' : 'query').focus();
+  }
+});
+
+let welcomeDismissed = false;
+try { welcomeDismissed = sessionStorage.getItem('welcomeDismissed') === '1'; } catch {}
+
+function renderWelcome() {
+  const show = state.statusLoaded && !state.connected && !welcomeDismissed;
+  $('welcome').hidden = !show;
+  if (!show) return;
+  $('stepKey').classList.toggle('done', state.configured);
+  $('stepEnter').classList.toggle('done', state.configured);
+  $('welcomeTitle').textContent = state.configured ? 'Finish logging in' : 'Connect your Flickr account';
+  $('welcomeText').textContent = state.configured ?
+    'Your API key is ready. Approve Flickr Manager on Flickr and you’ll come straight back to your library.' :
+    'You’re looking at a sample library. Log in to search, rename and organize your own photos. The first time takes about two minutes.';
+  $('welcomeLogin').textContent = state.configured ? 'Continue to Flickr' : 'Log in to Flickr';
+}
+
+$('welcomeLogin').onclick = connectPrompt;
+$('welcomeDismiss').onclick = () => {
+  welcomeDismissed = true;
+  try { sessionStorage.setItem('welcomeDismissed', '1'); } catch {}
+  renderWelcome();
+  $('workspace').focus();
+};
+
+// The sign-in redirect reports its outcome in the address; show it once and tidy the URL.
+function readSignInResult() {
+  const params = new URLSearchParams(location.search);
+  if (![...params.keys()].some(key => ['auth_error', 'signed_in'].includes(key))) return null;
+  history.replaceState(null, '', location.pathname);
+  return {error: params.get('auth_error'), kind: params.get('auth_kind'), signedIn: params.get('signed_in')};
+}
+
 drawAlbums();
 render();
+renderWelcome();
 if (location.protocol !== 'file:') {
+  const signIn = readSignInResult();
   api('/api/status').then(async status => {
     state.configured = status.configured !== false;
     state.bulkVisibility = status.bulkVisibility === true;
     state.albumReorder = status.albumReorder === true;
     state.albumCover = status.albumCover === true;
+    state.bulkEdit = status.bulkEdit === true;
+    state.tagTools = status.tagTools === true;
     state.canRemember = Boolean(status.canRemember);
+    state.rememberIn = status.rememberIn || '';
+    state.platform = status.platform || '';
     state.remembered = Boolean(status.remembered);
     state.credentialWarning = Boolean(status.credentialWarning);
-    if (state.remembered) $('accountHint').textContent = 'API credentials saved';
+    state.staySignedIn = Boolean(status.staySignedIn);
     state.connected = Boolean(status.connected);
     state.canDelete = Boolean(status.canDelete);
+    state.statusLoaded = true;
+    $('accountHint').textContent = state.configured ? 'API key ready · not signed in' : 'Not signed in';
+    renderWelcome();
+    if (signIn?.error) authProblem(signIn.error, signIn.kind);
+    else if (status.notice) showError(status.notice);
+    else if (state.credentialWarning && !state.connected) showError(storeName() + ' could not read your saved API credentials. Open API settings to enter them again.');
     if (!state.connected) return;
     state.library.clear();
     state.albums = [];
@@ -1291,16 +1958,18 @@ if (location.protocol !== 'file:') {
     drawAlbums();
     document.body.classList.add('connected');
     $('accountName').textContent = status.name || 'Flickr account';
-    $('accountHint').textContent = 'Flickr connected';
-    $('connect').textContent = 'Disconnect';
+    $('accountHint').textContent = state.staySignedIn ? 'Signed in · remembered on this computer' : 'Signed in for this session';
+    $('connect').textContent = 'Log out';
     $('refresh').hidden = false;
+    if (signIn?.signedIn === 'delete') showNotice('Delete access approved. Select the photos again, then choose Delete.', 'success');
+    else if (signIn?.signedIn) showNotice('Signed in as ' + (status.name || 'your Flickr account') + '. Loading your library…', 'success');
     try { await refreshLibrary(); } catch (error) {
       state.library.clear();
       state.albums = [];
       state.unfiled.clear();
       drawAlbums();
       render();
-      showNotice(error.message);
+      showError(error.message);
     }
-  }).catch(error => showNotice(error.message));
+  }).catch(error => showError(error.message));
 }

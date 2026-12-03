@@ -1,0 +1,161 @@
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { startServer, signIn } from './helpers.mjs';
+import { VALID_KEY, VALID_SECRET } from './mock-flickr.mjs';
+
+let server;
+before(async () => { server = await startServer(); });
+after(async () => { await server?.stop(); });
+
+test('serves the app and its scripts', async () => {
+  for (const path of ['/', '/app.js', '/bulk-edit.js', '/style.css', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png']) {
+    const response = await server.request(path);
+    assert.equal(response.status, 200, path);
+  }
+});
+
+test('reports a fresh install as not configured', async () => {
+  const status = await (await server.request('/api/status')).json();
+  assert.equal(status.configured, false);
+  assert.equal(status.connected, false);
+  assert.equal(status.bulkEdit, true);
+});
+
+test('an unknown API key comes back to the app with a readable error', async () => {
+  const { location } = await signIn(server, { key: 'a'.repeat(32), secret: VALID_SECRET });
+  const url = new URL(location, server.origin);
+  assert.equal(url.pathname, '/');
+  assert.equal(url.searchParams.get('auth_kind'), 'credentials');
+  assert.match(url.searchParams.get('auth_error'), /doesn’t recognise that API key/);
+});
+
+test('a wrong secret is reported as a secret problem', async () => {
+  const { location } = await signIn(server, { key: VALID_KEY, secret: '0'.repeat(16) });
+  const url = new URL(location, server.origin);
+  assert.match(url.searchParams.get('auth_error'), /rejected the API secret/);
+});
+
+test('a callback without a pending sign-in redirects instead of showing JSON', async () => {
+  const response = await server.request('/api/callback?oauth_token=nope&oauth_verifier=x');
+  assert.equal(response.status, 303);
+  assert.match(new URL(response.headers.get('location'), server.origin).searchParams.get('auth_error'), /expired or was cancelled/);
+});
+
+test('signs in through OAuth and lands back on the app', async () => {
+  const { location } = await signIn(server, { key: VALID_KEY, secret: VALID_SECRET });
+  assert.equal(location, '/?signed_in=1');
+  const status = await (await server.request('/api/status')).json();
+  assert.equal(status.connected, true);
+  assert.equal(status.name, 'Zac Morgan');
+  assert.equal(status.staySignedIn, false);
+});
+
+test('the library includes descriptions and dates taken for bulk edits', async () => {
+  const library = await (await server.request('/api/library')).json();
+  const first = library.photos.find(photo => photo.id === '5000');
+  assert.equal(first.description._content, 'Opening ceremony');
+  assert.match(first.datetaken, /^2026-11-20/);
+});
+
+test('bulk edit renames photos and adds descriptions and tags', async () => {
+  const response = await server.request('/api/bulk-edit', { body: { edits: [
+    { id: '5000', title: 'zmo_001' },
+    { id: '5001', title: 'zmo_002', description: 'Day one', addTags: ['smash 2026', 'cosplay'] },
+  ] } });
+  assert.equal(response.status, 200);
+  assert.deepEqual(await response.json(), { done: 2, errors: [] });
+  const photos = server.flickr().photos;
+  assert.equal(photos[0].title, 'zmo_001');
+  assert.equal(photos[0].description, 'Opening ceremony', 'description untouched when not sent');
+  assert.equal(photos[1].title, 'zmo_002');
+  assert.equal(photos[1].description, 'Day one');
+  assert.deepEqual(photos[1].tags, ['smash', 'sealife', 'cosplay', 'smash 2026']);
+});
+
+test('bulk edit reports per-photo failures without stopping the batch', async () => {
+  await server.stop();
+  server = await startServer({ dir: server.dir, env: { MOCK_FAIL_PHOTO: '5002' } });
+  await signIn(server, { key: VALID_KEY, secret: VALID_SECRET });
+  const result = await (await server.request('/api/bulk-edit', { body: { edits: [
+    { id: '5002', title: 'zmo_003' }, { id: '5003', title: 'zmo_004' },
+  ] } })).json();
+  assert.equal(result.done, 1);
+  assert.equal(result.errors.length, 1);
+  assert.match(result.errors[0], /^5002: title: Permission denied/);
+  assert.equal(server.flickr().photos[3].title, 'zmo_004');
+});
+
+test('bulk edit validates its input', async () => {
+  const cases = [
+    { edits: [] },
+    { edits: Array.from({ length: 101 }, (_, i) => ({ id: String(i + 1), title: 'x' })) },
+    { edits: [{ id: 'abc', title: 'x' }] },
+    { edits: [{ id: '5000' }] },
+    { edits: [{ id: '5000', title: 'a' }, { id: '5000', title: 'b' }] },
+    { edits: [{ id: '5000', title: 'x'.repeat(301) }] },
+    { edits: [{ id: '5000', addTags: ['bad "quote"'] }] },
+  ];
+  for (const body of cases) {
+    const response = await server.request('/api/bulk-edit', { body });
+    assert.equal(response.status, 400, JSON.stringify(body).slice(0, 80));
+  }
+});
+
+test('lists every tag with its raw spellings', async () => {
+  const { tags } = await (await server.request('/api/tags')).json();
+  const sea = tags.find(tag => tag.clean === 'sealife');
+  assert.deepEqual(sea.raw.sort(), ['Sea Life', 'sealife']);
+  assert.ok(tags.some(tag => tag.clean === 'readsea'));
+});
+
+test('merges a misspelt tag into another across photos', async () => {
+  const result = await (await server.request('/api/tags', { body: { action: 'rename', from: 'readsea', to: 'Red Sea', photoIds: ['5003', '5004'] } })).json();
+  assert.deepEqual(result, { done: 2, errors: [] }, 'a photo without the tag counts as done');
+  assert.deepEqual(server.flickr().photos[3].tags, ['Red Sea']);
+});
+
+test('fixes the spelling of a tag that keeps the same clean form', async () => {
+  const result = await (await server.request('/api/tags', { body: { action: 'rename', from: 'sealife', to: 'Sea Life', photoIds: ['5001'] } })).json();
+  assert.equal(result.done, 1);
+  assert.ok(server.flickr().photos[1].tags.includes('Sea Life'));
+  assert.ok(!server.flickr().photos[1].tags.includes('sealife'));
+});
+
+test('removes a tag from photos', async () => {
+  const result = await (await server.request('/api/tags', { body: { action: 'remove', from: 'beach', photoIds: ['5006'] } })).json();
+  assert.equal(result.done, 1);
+  assert.deepEqual(server.flickr().photos[6].tags, ['Sea Life']);
+});
+
+test('tag actions validate their input', async () => {
+  for (const body of [
+    { action: 'rename', from: 'smash', to: '', photoIds: ['5000'] },
+    { action: 'explode', from: 'smash', photoIds: ['5000'] },
+    { action: 'remove', from: '', photoIds: ['5000'] },
+    { action: 'remove', from: 'smash', photoIds: [] },
+    { action: 'rename', from: 'smash', to: 'has "quotes"', photoIds: ['5000'] },
+  ]) assert.equal((await server.request('/api/tags', { body })).status, 400, JSON.stringify(body));
+});
+
+test('POST requests from another origin are refused', async () => {
+  const response = await fetch(server.origin + '/api/bulk-edit', {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example', Cookie: `flickr_session=${server.jar.get('flickr_session')}` },
+    body: JSON.stringify({ edits: [{ id: '5000', title: 'pwned' }] }),
+  });
+  assert.equal(response.status, 403);
+});
+
+test('logging out ends the session', async () => {
+  const response = await server.request('/api/disconnect', { body: {} });
+  assert.equal(response.status, 200);
+  const status = await (await server.request('/api/status')).json();
+  assert.equal(status.connected, false);
+  assert.equal((await server.request('/api/library')).status, 401);
+});
+
+test('an offline PC gets a readable error instead of "fetch failed"', async () => {
+  await server.stop();
+  server = await startServer({ dir: server.dir, env: { MOCK_OFFLINE: '1' } });
+  const { location } = await signIn(server, { key: VALID_KEY, secret: VALID_SECRET });
+  assert.match(new URL(location, server.origin).searchParams.get('auth_error'), /Couldn’t reach Flickr/);
+});
