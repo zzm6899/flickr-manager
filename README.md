@@ -22,7 +22,7 @@ I built Flickr Manager so I could type part of a photo title in a large album an
 - **Delete safely.** Deleting shows the photos first, asks you to type *delete* for big batches, and offers to just remove them from the album instead.
 - **Stats.** All-time views, views per day for the last two weeks, your most viewed photos and where views come from (these need Flickr Pro stats). Alongside them: uploads per year and month, who can see your photos, top tags, biggest albums, and a list of what needs fixing that jumps straight to those photos.
 - **Light and dark.** The app follows your computer's light or dark setting, or you can pick one at the bottom of the sidebar.
-- **Stay up to date.** The app checks GitHub for new versions and can update itself.
+- **Updates itself.** New versions install automatically when nothing is running, or you can switch that off and update with one click.
 
 ## Set it up
 
@@ -98,7 +98,9 @@ Search looks in titles, descriptions and tags, and every word has to match. Pres
 
 ## Updating
 
-When a new version is out, a button appears at the bottom of the sidebar. Choose it, then **Update now**. The app replaces its own files, keeps your settings and sign-in, and restarts itself. The previous version is kept in a `.previous-version` folder. You can also check by choosing the version number. Version 1.0.0 doesn't have the updater, so download 1.1.0 once by hand.
+Flickr Manager updates itself. When it opens, and every few hours after, it checks GitHub for a new version. If one is out and nothing is running, it installs it, keeps your settings and sign-in, and restarts in a few seconds. The previous version is kept in a `.previous-version` folder.
+
+To update by hand instead, choose the version number at the bottom of the sidebar and untick **Install updates automatically**. A button then appears when a new version is out, along with a link to download the full ZIP. Version 1.0.0 doesn't have the updater, so download 1.1.0 once by hand.
 
 ## Troubleshooting
 

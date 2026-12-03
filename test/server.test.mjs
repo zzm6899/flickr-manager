@@ -8,7 +8,7 @@ before(async () => { server = await startServer(); });
 after(async () => { await server?.stop(); });
 
 test('serves the app and its scripts', async () => {
-  for (const path of ['/', '/app.js', '/bulk-edit.js', '/style.css', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/montserrat.woff2']) {
+  for (const path of ['/', '/app.js', '/bulk-edit.js', '/style.css', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/icon-512.png', '/montserrat.woff2', '/montserrat-ext.woff2']) {
     const response = await server.request(path);
     assert.equal(response.status, 200, path);
   }

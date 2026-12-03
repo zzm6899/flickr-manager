@@ -2521,6 +2521,49 @@ async function checkForUpdate(force = false) {
   return update;
 }
 
+// Automatic updates are on unless switched off in the updates dialog (remembered in this browser).
+const autoUpdateKey = 'flickrManager.autoUpdate';
+const failedUpdateKey = 'flickrManager.autoUpdateFailed';
+const stored = key => { try { return localStorage.getItem(key); } catch { return null; } };
+const store = (key, value) => { try { value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value); } catch {} };
+const autoUpdateOn = () => stored(autoUpdateKey) !== 'off';
+// Only update when nothing would be lost: no task, no upload waiting in this tab, no dialog open.
+const idleForUpdate = () => !state.busy && !state.uploadRunning && !waitingUploads.length && !pausedUpload && !modal.open && !state.reorder;
+
+async function installAndRestart(update) {
+  if (state.busy || state.uploadRunning) throw Error('Wait for the current task or upload to finish before updating.');
+  const from = state.version;
+  await api('/api/update', {});
+  dialog('Updating Flickr Manager', '<p>Installing version ' + esc(update.latest) + ' and restarting. This takes a few seconds.</p><progress aria-label="Restarting"></progress>');
+  $('cancelDialog').disabled = $('closeDialog').disabled = true;
+  for (let attempt = 0; attempt < 40; attempt++) {
+    await new Promise(resolve => setTimeout(resolve, 1000));
+    try {
+      const status = await api('/api/status');
+      if (status.version && status.version !== from) {
+        try { sessionStorage.setItem('flickrManager.updatedTo', status.version); } catch {}
+        location.reload();
+        return;
+      }
+    } catch {}
+  }
+  $('cancelDialog').disabled = $('closeDialog').disabled = false;
+  $('dialogBody').innerHTML = '<p>The update is installed. Close the Flickr Manager window that’s running in the background and open ' + launcher() + ' again to finish.</p>';
+}
+
+async function maybeAutoUpdate() {
+  const update = state.update;
+  if (!autoUpdateOn() || !update?.newer || !update.canInstall || !idleForUpdate()) return;
+  if (stored(failedUpdateKey) === update.latest) return; // tried and failed already; the button still works
+  try {
+    await installAndRestart(update);
+  } catch (error) {
+    store(failedUpdateKey, update.latest);
+    if (modal.open) modal.close();
+    showError('Couldn’t update to ' + update.latest + ' automatically. ' + error.message + ' Use the update button to try again.');
+  }
+}
+
 function updatesDialog() {
   const update = state.update;
   const current = state.version || update?.current || '';
@@ -2531,25 +2574,18 @@ function updatesDialog() {
       ${update.canInstall ? '<p>Updating replaces the app files, keeps your settings and saved sign-in, and restarts Flickr Manager. Your previous version is kept in the <code>.previous-version</code> folder.</p>' :
         `<p>${esc(update.reason)}</p>`}` :
     `<p>You’re on the latest version (${esc(current)}).</p>${notes}`;
-  const footer = `<div class="row">${link ? `<a class="button" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${update?.download ? 'Download ' + esc(update.download.name) : 'Open on GitHub'} ↗</a>` : ''}
+  const footer = `<label class="remember"><input type="checkbox" id="autoUpdateToggle" ${autoUpdateOn() ? 'checked' : ''}>
+      <span>Install updates automatically<small>Checks GitHub when Flickr Manager opens and every few hours, and only updates when nothing is running.</small></span></label>
+    <div class="row">${link ? `<a class="button" href="${esc(link)}" target="_blank" rel="noopener noreferrer">${update?.download ? 'Download ' + esc(update.download.name) : 'Open on GitHub'} ↗</a>` : ''}
     <button type="button" class="button subtle" id="checkAgain">Check again</button><span id="updateStatus" role="status"></span></div>`;
   dialog('Flickr Manager updates', body + footer, update?.newer && update.canInstall ? 'Update now' : '', async () => {
-    if (state.busy || state.uploadRunning) throw Error('Wait for the current task or upload to finish before updating.');
-    const from = state.version;
-    await api('/api/update', {});
-    $('dialogBody').innerHTML = '<p>Restarting Flickr Manager with version ' + esc(update.latest) + '…</p><progress aria-label="Restarting"></progress>';
-    $('submitDialog').hidden = true;
-    $('cancelDialog').disabled = $('closeDialog').disabled = true;
-    for (let attempt = 0; attempt < 40; attempt++) {
-      await new Promise(resolve => setTimeout(resolve, 1000));
-      try {
-        const status = await api('/api/status');
-        if (status.version && status.version !== from) { location.reload(); return; }
-      } catch {}
-    }
-    $('cancelDialog').disabled = $('closeDialog').disabled = false;
-    $('dialogBody').innerHTML = '<p>The update is installed. Close the Flickr Manager window that’s running in the background and open ' + launcher() + ' again to finish.</p>';
+    store(failedUpdateKey, null);
+    await installAndRestart(update);
   }, true);
+  $('autoUpdateToggle').onchange = event => {
+    store(autoUpdateKey, event.target.checked ? null : 'off');
+    showNotice(event.target.checked ? 'Updates will install automatically.' : 'Automatic updates are off. The update button still shows new versions.', 'success');
+  };
   $('checkAgain').onclick = async () => {
     $('checkAgain').disabled = true;
     $('updateStatus').textContent = 'Checking…';
@@ -2597,7 +2633,11 @@ if (location.protocol !== 'file:') {
     state.statusLoaded = true;
     state.version = status.version || '';
     $('versionButton').textContent = state.version ? 'Version ' + state.version : 'Check for updates';
-    checkForUpdate();
+    checkForUpdate().then(maybeAutoUpdate);
+    setInterval(() => checkForUpdate().then(maybeAutoUpdate), 3 * 60 * 60 * 1000);
+    let updatedTo = '';
+    try { updatedTo = sessionStorage.getItem('flickrManager.updatedTo') || ''; sessionStorage.removeItem('flickrManager.updatedTo'); } catch {}
+    if (updatedTo) showNotice('Updated to Flickr Manager ' + updatedTo + '.', 'success');
     $('accountHint').textContent = state.configured ? 'API key ready · not signed in' : 'Not signed in';
     renderWelcome();
     if (signIn?.error) authProblem(signIn.error, signIn.kind);

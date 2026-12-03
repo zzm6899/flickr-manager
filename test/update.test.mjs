@@ -10,7 +10,7 @@ import { startServer, tempDir, makeZip } from './helpers.mjs';
 const root = fileURLToPath(new URL('..', import.meta.url));
 const appFiles = ['index.html', 'app.js', 'bulk-edit.js', 'style.css', 'flickr-server.mjs', 'manifest.webmanifest', 'icon.svg',
   'icon-192.png', 'icon-512.png', 'README.txt', 'README.md', 'version.json', 'flickr-credentials.ps1', 'start-flickr.ps1',
-  'Start Flickr Manager.cmd', 'Start Flickr Manager.command', 'montserrat.woff2', 'montserrat-OFL.txt'];
+  'Start Flickr Manager.cmd', 'Start Flickr Manager.command', 'montserrat.woff2', 'montserrat-ext.woff2', 'montserrat-OFL.txt'];
 const servers = [];
 after(async () => { for (const server of servers) await server.stop(); });
 

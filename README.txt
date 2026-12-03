@@ -77,10 +77,12 @@ Things to try
 
 Updates
 -------
-When a new version is out, a button appears at the bottom of the sidebar.
-Choose it, then Update now. The app replaces its own files, keeps your
-settings and sign-in, restarts, and keeps the old files in the
-.previous-version folder. Update checks only contact GitHub.
+Flickr Manager checks GitHub when it opens and every few hours. When a new
+version is out and nothing is running, it installs it, keeps your settings
+and sign-in, restarts, and keeps the old files in the .previous-version
+folder. To update by hand, choose the version number at the bottom of the
+sidebar and untick Install updates automatically. Update checks only
+contact GitHub.
 
 Privacy
 -------

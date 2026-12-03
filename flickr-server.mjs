@@ -764,7 +764,7 @@ const updateRepo = 'zzm6899/flickr-manager';
 const updateAsset = 'Flickr-Manager-app-only.zip';
 const appFiles = new Set(['index.html', 'app.js', 'bulk-edit.js', 'style.css', 'flickr-server.mjs', 'manifest.webmanifest',
   'icon.svg', 'icon-192.png', 'icon-512.png', 'README.txt', 'README.md', 'version.json', 'flickr-credentials.ps1',
-  'start-flickr.ps1', 'Start Flickr Manager.cmd', 'Start Flickr Manager.command', 'montserrat.woff2', 'montserrat-OFL.txt']);
+  'start-flickr.ps1', 'Start Flickr Manager.cmd', 'Start Flickr Manager.command', 'montserrat.woff2', 'montserrat-ext.woff2', 'montserrat-OFL.txt']);
 const restartCode = 75;
 let updateCache = null;
 let installing = false;
@@ -928,6 +928,7 @@ const files = {
   '/icon-192.png': ['icon-192.png', 'image/png'],
   '/icon-512.png': ['icon-512.png', 'image/png'],
   '/montserrat.woff2': ['montserrat.woff2', 'font/woff2'],
+  '/montserrat-ext.woff2': ['montserrat-ext.woff2', 'font/woff2'],
 };
 
 const clearDevice = () => cookie('flickr_device', '', 0, 'Strict');

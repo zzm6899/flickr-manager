@@ -48,7 +48,7 @@ jobs:
           base="https://nodejs.org/dist/v${NODE_VERSION}"
           mkdir -p downloads dist
           curl -fsSL "$base/SHASUMS256.txt" -o downloads/SHASUMS256.txt
-          shared=(index.html app.js bulk-edit.js style.css flickr-server.mjs manifest.webmanifest icon.svg icon-192.png icon-512.png montserrat.woff2 montserrat-OFL.txt README.txt README.md version.json)
+          shared=(index.html app.js bulk-edit.js style.css flickr-server.mjs manifest.webmanifest icon.svg icon-192.png icon-512.png montserrat.woff2 montserrat-ext.woff2 montserrat-OFL.txt README.txt README.md version.json)
           launchers=("Start Flickr Manager.cmd" start-flickr.ps1 flickr-credentials.ps1 "Start Flickr Manager.command")
           # The version shown in the app (and compared by its updater) comes from the tag.
           jq --arg version "${TAG#v}" '.version = $version' version.json > version.tmp && mv version.tmp version.json
