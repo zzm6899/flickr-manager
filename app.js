@@ -786,7 +786,8 @@ async function saveBackup(label, ids) {
 async function restorePlan(id) {
   const backup = await api('/api/backups/' + encodeURIComponent(id));
   const edits = [];
-  let missing = 0;
+  const respelled = new Set(backup.respell || []);
+  let missing = 0, dated = 0;
   for (const saved of backup.photos) {
     const photo = state.library.get(saved.id);
     if (!photo) { missing++; continue; }
@@ -794,15 +795,22 @@ async function restorePlan(id) {
     if ((photo.rawTitle ?? '') !== saved.title) edit.title = saved.title;
     if ((photo.description ?? '') !== saved.description) edit.description = saved.description;
     if (saved.taken && photo.taken !== saved.taken) edit.taken = saved.taken;
+    // Flickr always keeps a date taken, so a photo that had none can't go back to none.
+    if (!saved.taken && photo.taken) dated++;
     const have = new Set((photo.tags || []).map(cleanTagName));
     const want = new Map(saved.tags.map(tag => [cleanTagName(tag), tag]));
     const add = [...want].filter(([clean]) => clean && !have.has(clean)).map(([, raw]) => raw);
     const remove = [...have].filter(clean => !want.has(clean));
+    // A spelling change ("Sea Life" → "sea-life") keeps the same clean form: take the tag off and put
+    // the saved spelling back on.
+    for (const [clean, raw] of want) {
+      if (have.has(clean) && respelled.has(clean) && saved.exactTags) { remove.push(clean); add.push(raw); }
+    }
     if (add.length) edit.addTags = add;
     if (remove.length) edit.removeTags = remove;
     if (Object.keys(edit).length > 1) edits.push(edit);
   }
-  return {backup, edits, missing};
+  return {backup, edits, missing, dated};
 }
 
 async function confirmRestore(id) {
@@ -811,8 +819,9 @@ async function confirmRestore(id) {
   let plan;
   try { plan = await restorePlan(id); }
   catch (error) { return showError(error.message); }
-  const {backup, edits, missing} = plan;
-  const skipped = missing ? `<p>${esc(count(missing))} ${missing === 1 ? 'photo is' : 'photos are'} no longer in your library, so ${missing === 1 ? 'it’s' : 'they’re'} skipped.</p>` : '';
+  const {backup, edits, missing, dated} = plan;
+  const skipped = (missing ? `<p>${esc(count(missing))} ${missing === 1 ? 'photo is' : 'photos are'} no longer in your library, so ${missing === 1 ? 'it’s' : 'they’re'} skipped.</p>` : '') +
+    (dated ? `<p>${esc(count(dated))} ${dated === 1 ? 'photo' : 'photos'} had no date taken before. Flickr always keeps a date, so ${dated === 1 ? 'it keeps' : 'they keep'} the one ${dated === 1 ? 'it has' : 'they have'} now.</p>` : '');
   if (!edits.length) return dialog('Undo “' + backup.label + '”', '<p>Nothing to undo. These photos already match the backup from ' + esc(whenText(backup.created)) + '.</p>' + skipped);
   dialog('Undo “' + backup.label + '”', `<p>${esc(count(edits.length))} ${edits.length === 1 ? 'photo goes' : 'photos go'} back to the titles, descriptions, tags and dates ${edits.length === 1 ? 'it' : 'they'} had on ${esc(whenText(backup.created))}.</p>` +
     skipped + '<p>How they are now is backed up first, so you can undo this too.</p>', 'Undo changes', async () => {
@@ -843,7 +852,7 @@ async function editBatches(report, edits) {
     workProgress(report.label + ' · ' + count(Math.min(index + batch.length, edits.length)) + ' of ' + count(edits.length), report.done + report.failed, report.total);
     if (!await flickrRoom(report, batch.reduce((sum, edit) => sum + editCalls(edit), 0))) break;
     try {
-      addResult(report, await api('/api/bulk-edit', {edits:batch}), batch.length);
+      addResult(report, await api('/api/bulk-edit', {edits:batch, backup:report.backup}), batch.length);
     } catch (error) {
       if (error.httpStatus >= 400 && error.httpStatus < 500) {
         report.failed += batch.length;
@@ -1509,7 +1518,7 @@ async function runTagWork(label, action, jobs) {
         workProgress(label + ' · “' + tagName(job.from) + '”', processedCount(report), total);
         if (!await flickrRoom(report, photoIds.length * 3)) return;
         try {
-          addResult(report, await api('/api/tags', {action, from:job.from, to:job.to, photoIds}), photoIds.length);
+          addResult(report, await api('/api/tags', {action, from:job.from, to:job.to, photoIds, backup:report.backup}), photoIds.length);
         } catch (error) {
           if (error.httpStatus >= 400 && error.httpStatus < 500) report.failed += photoIds.length;
           else report.unknown += photoIds.length;

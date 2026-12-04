@@ -606,12 +606,14 @@ async function bulkEdit(body, session) {
     return { id, meta, tags, taken, removeTags };
   });
   const errors = [];
+  const exact = new Map();
   let done = 0;
   await eachLimited(plans, 4, async ({ id, meta, tags, taken, removeTags }) => {
     const failed = [];
     if (removeTags.length) {
       try {
         const photo = await ownPhoto(id, session);
+        exact.set(id, rawTags(photo));
         for (const tag of asArray(photo.tags?.tag)) {
           if (removeTags.includes(cleanTag(plain(tag) || tag.raw))) await flickr('flickr.photos.removeTag', { tag_id: String(tag.id) }, session);
         }
@@ -632,6 +634,7 @@ async function bulkEdit(body, session) {
     if (failed.length) errors.push(`${id}: ${failed.join(' ')}`);
     else done++;
   });
+  await recordExactTags(body.backup, session, exact, '');
   return { done, errors };
 }
 
@@ -657,10 +660,12 @@ async function tagAction(body, session) {
   if (action === 'rename' && !to) throw fail('Enter the new tag name.');
   const sameTag = to && cleanTag(to) === from;
   const errors = [];
+  const exact = new Map();
   let done = 0;
   await eachLimited(ids, 3, async id => {
     try {
       const photo = await ownPhoto(id, session);
+      exact.set(id, rawTags(photo));
       const matches = asArray(photo.tags?.tag).filter(tag => cleanTag(plain(tag) || tag.raw) === from);
       if (!matches.length) { done++; return; }
       const remove = async () => {
@@ -686,6 +691,7 @@ async function tagAction(body, session) {
       errors.push(`${id}: ${error.message}`);
     }
   });
+  await recordExactTags(body.backup, session, exact, sameTag ? from : '');
   return { done, errors };
 }
 
@@ -907,6 +913,27 @@ async function readBackup(id, session) {
     throw fail('That backup was not found.', 404);
   }
 }
+
+// The library only knows each tag's clean form, so the backup saved before a job can't tell
+// "Sea Life" from "sealife". Jobs that read photos from Flickr anyway fill in the exact spellings,
+// and note tags whose spelling they change, so Undo can put the spelling back too.
+let backupWrites = Promise.resolve();
+function recordExactTags(id, session, exact, respelled) {
+  if (!validBackupId(id) || (!exact.size && !respelled)) return Promise.resolve();
+  const write = backupWrites.then(async () => {
+    const file = join(backupDir, `${backupOwner(session)}-${id}.json`);
+    const backup = JSON.parse(await readFile(file, 'utf8'));
+    for (const photo of backup.photos) {
+      if (exact.has(photo.id)) Object.assign(photo, { tags: exact.get(photo.id), exactTags: true });
+    }
+    if (respelled) backup.respell = [...new Set([...(backup.respell || []), respelled])];
+    await writeFile(`${file}.tmp`, JSON.stringify(backup));
+    await rename(`${file}.tmp`, file);
+  });
+  backupWrites = write.catch(() => {});
+  return write.catch(error => log(`Couldn’t add exact tag spellings to the backup: ${error.message}`));
+}
+const rawTags = photo => asArray(photo.tags?.tag).map(tag => tag.raw || plain(tag)).filter(Boolean);
 
 async function listBackups(session) {
   const backups = [];

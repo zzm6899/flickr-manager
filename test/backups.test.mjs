@@ -59,3 +59,14 @@ test('backups are checked, need a sign-in, and unknown ones are not found', asyn
   servers.push(fresh);
   assert.equal((await fresh.request('/api/backups')).status, 401);
 });
+
+test('tag jobs fill in exact spellings and note spelling changes, for Undo', async () => {
+  const server = await signedIn();
+  const { id } = await (await save(server, { label: 'Rename tags', photos: [photo('5000', { tags: ['smash', 'sealife'] }), photo('5006', { tags: ['beach', 'sealife'] })] })).json();
+  const renamed = await (await server.request('/api/tags', { body: { action: 'rename', from: 'Sea Life', to: 'SEA-life', photoIds: ['5000', '5006'], backup: id } })).json();
+  assert.deepEqual(renamed, { done: 2, errors: [] });
+  const backup = await (await server.request(`/api/backups/${id}`)).json();
+  assert.deepEqual(backup.respell, ['sealife']);
+  assert.deepEqual(backup.photos.map(p => [p.id, p.tags, p.exactTags]), [['5000', ['smash', 'Sea Life'], true], ['5006', ['beach', 'Sea Life'], true]]);
+  assert.ok(server.flickr().photos.find(p => p.id === '5000').tags.includes('SEA-life'));
+});
