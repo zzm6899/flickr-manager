@@ -15,7 +15,7 @@ The app opens in your browser and its icon sits by the clock. Click the icon
 to open the app again. Right-click it to Show log or Quit. You can also
 choose Quit at the bottom of the app's sidebar.
 
-macOS: open Flickr Manager from Applications. The first time, macOS says it
+macOS (13.5 or later): open Flickr Manager from Applications. The first time, macOS says it
 can't check the app. Open System Settings, then Privacy & Security, scroll
 to Security and choose Open Anyway. You only do this once.
 

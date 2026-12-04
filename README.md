@@ -41,7 +41,7 @@ You need a Flickr account with **Flickr Pro** to create an API key, and about fi
 
 Prefer not to install? Download the portable ZIP ([x64](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-Windows-x64.zip) or [ARM](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-Windows-ARM64.zip)), choose **Extract All**, and double-click **Flickr Manager.exe** in the extracted folder.
 
-**macOS (Apple Silicon or Intel)**
+**macOS 13.5 or later (Apple Silicon or Intel)**
 
 1. Download the app for your Mac: [Apple Silicon](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-macOS-Apple-Silicon.zip) (M1 and newer) or [Intel](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-macOS-Intel.zip). Not sure? Apple menu → About This Mac shows *Chip* (Apple Silicon) or *Processor* (Intel).
 2. Double-click the ZIP, then drag **Flickr Manager** into your **Applications** folder.
