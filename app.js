@@ -3,7 +3,9 @@ const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;',
 const plain = value => typeof value === 'string' ? value : typeof value?._content === 'string' ? value._content : '';
 const count = n => n.toLocaleString();
 const privacyNames = {public:'Public', private:'Private', friends:'Friends', family:'Family', 'friends-family':'Friends and family'};
-const pageSize = 48;
+// Photos per page, chosen at the top of the grid and remembered in this browser.
+const perPageOptions = [10, 25, 50, 100, 200];
+const savedPerPage = (() => { try { return Number(localStorage.getItem('flickrManager.perPage')); } catch { return 0; } })();
 const samples = [
   ['Coastal light','coast','1473116763249-2faaef81ccda'],
   ['Kyoto after dark','city','1493976040374-85c8e12f0c0e'],
@@ -36,7 +38,7 @@ const state = {
   ],
   unfiled: new Set(samples.flatMap(([, album], i) => album ? [] : [String(i + 1)])),
   view: 'all', albumId: '', albumPhotos: [], request: 0,
-  selected: new Set(), matches: [], limit: pageSize, activity: null, reorder: null
+  selected: new Set(), matches: [], page: 0, perPage: perPageOptions.includes(savedPerPage) ? savedPerPage : 50, activity: null, reorder: null
 };
 
 async function api(path, payload) {
@@ -180,7 +182,7 @@ function render() {
   if (tagsView || statsView) {
     $('selectHint').hidden = true;
     state.matches = [];
-    $('loadMore').hidden = $('selectionBar').hidden = true;
+    $('pager').hidden = $('pagerTop').hidden = $('selectionBar').hidden = true;
     if (tagsView) renderTags();
     else renderStats();
     return;
@@ -213,14 +215,18 @@ function render() {
     if (need === 'duplicates') matches.sort((a,b) => Bulk.naturalCompare(a.title, b.title) || (a.taken || '').localeCompare(b.taken || '') || a.uploaded - b.uploaded);
   }
   state.matches = matches;
-  const visible = reorder ? matches : matches.slice(0, state.limit);
-  $('resultCount').textContent = state.loading ? 'Loading photos…' : (visible.length < matches.length ? count(visible.length) + ' of ' : '') +
+  const pages = Math.max(1, Math.ceil(matches.length / state.perPage));
+  state.page = Math.min(Math.max(0, state.page), pages - 1);
+  const first = reorder ? 0 : state.page * state.perPage;
+  const visible = reorder ? matches : matches.slice(first, first + state.perPage);
+  $('resultCount').textContent = state.loading ? 'Loading photos…' :
+    (visible.length < matches.length ? count(first + 1) + '–' + count(first + visible.length) + ' of ' : '') +
     count(matches.length) + (matches.length === 1 ? ' photo' : ' photos') + (state.showSelected ? ' selected' : '');
   $('grid').classList.toggle('select-mode', state.selectMode && !reorder);
   $('photoToolbar').classList.toggle('showing-selected', state.showSelected);
   const group = reorder ? groupedSelection() : null;
-  const first = group ? matches.findIndex(photo => group.has(photo.id)) : -1;
-  const last = group ? matches.findLastIndex(photo => group.has(photo.id)) : -1;
+  const groupFirst = group ? matches.findIndex(photo => group.has(photo.id)) : -1;
+  const groupLast = group ? matches.findLastIndex(photo => group.has(photo.id)) : -1;
   $('grid').classList.toggle('reordering-grid', Boolean(reorder));
   $('grid').innerHTML = visible.map((photo, index) => {
     const id = esc(photo.id), title = esc(photo.title);
@@ -231,8 +237,8 @@ function render() {
     const groupMember = group?.has(photo.id);
     const steps = reorder ? `<div class="grid-reorder-steps">
       <span aria-label="Position ${index + 1}">${index + 1}</span>
-      <button type="button" class="square" data-grid-step="up" aria-label="Move ${title} earlier" ${(groupMember ? first : index) === 0 ? 'disabled' : ''}>↑</button>
-      <button type="button" class="square" data-grid-step="down" aria-label="Move ${title} later" ${(groupMember ? last : index) === matches.length - 1 ? 'disabled' : ''}>↓</button>
+      <button type="button" class="square" data-grid-step="up" aria-label="Move ${title} earlier" ${(groupMember ? groupFirst : index) === 0 ? 'disabled' : ''}>↑</button>
+      <button type="button" class="square" data-grid-step="down" aria-label="Move ${title} later" ${(groupMember ? groupLast : index) === matches.length - 1 ? 'disabled' : ''}>↓</button>
     </div>` : '';
     return `<article class="card${selected ? ' selected' : ''}" ${reorder ? `data-reorder-id="${id}" draggable="true"` : ''}>
       <button class="thumb" type="button" data-preview="${id}" ${reorder ? 'draggable="true" tabindex="-1"' : ''} aria-label="${reorder ? 'Drag' : 'Open'} ${title}">${photo.thumb ? `<img src="${esc(photo.thumb)}" alt="" ${reorder ? 'draggable="false"' : ''} loading="lazy" decoding="async">` : ''}</button>
@@ -243,8 +249,31 @@ function render() {
     </article>`;
   }).join('') || '<div class="empty">' + (state.loading ? 'Getting the photos from Flickr.' :
     'No matching photos.' + (query || visibility || need || state.tagFilter ? ' <button class="button" type="button" id="clearFilters">Clear search and filters</button>' : '')) + '</div>';
-  $('loadMore').hidden = visible.length >= matches.length;
+  renderPager(matches.length, pages);
   renderSelection();
+}
+
+// Previous and next page buttons at the top and bottom of the grid, plus the page number box.
+function renderPager(total, pages) {
+  const hide = Boolean(state.reorder) || state.loading || !total;
+  $('pagerTop').hidden = hide || total <= perPageOptions[0];
+  $('pager').hidden = hide || pages < 2;
+  $('perPage').value = String(state.perPage);
+  for (const button of document.querySelectorAll('[data-page]')) {
+    const back = ['first', 'prev'].includes(button.dataset.page);
+    button.disabled = back ? state.page === 0 : state.page >= pages - 1;
+  }
+  $('pageStatus').textContent = 'Page ' + count(state.page + 1) + ' of ' + count(pages);
+  $('pageNumber').value = String(state.page + 1);
+  $('pageNumber').max = String(pages);
+  $('pageTotal').textContent = count(pages);
+}
+
+function goToPage(page) {
+  state.page = page;
+  render();
+  $('photoResultRow').scrollIntoView({block: 'nearest'});
+  if ($('photoResultRow').getBoundingClientRect().top < 0) $('photoResultRow').scrollIntoView({block: 'start'});
 }
 
 function clearSelection() {
@@ -256,7 +285,7 @@ function clearSelection() {
 function resetSelection() {
   clearSelection();
   state.showSelected = false;
-  state.limit = pageSize;
+  state.page = 0;
 }
 
 async function browse(view, albumId = '') {
@@ -1098,7 +1127,7 @@ function renamePhotos(startMode = 'pattern') {
         </select></label>
       </fieldset>
       <fieldset class="bulk-fields" id="renameAffix" hidden disabled>
-        <label>Add to the start<input name="prefix" autocomplete="off" spellcheck="false" placeholder="e.g. SMASH26_"></label>
+        <label>Add to the start<input name="prefix" autocomplete="off" spellcheck="false" placeholder="e.g. EVENT26_"></label>
         <label>Add to the end<input name="suffix" autocomplete="off" spellcheck="false" placeholder="e.g. _day1"></label>
         <label class="remember"><input type="checkbox" name="keepExtension" checked> Keep .jpg and other file endings at the very end</label>
         <small>{date} and {name} work here too. Text a title already starts or ends with isn’t added twice.</small>
@@ -1110,8 +1139,10 @@ function renamePhotos(startMode = 'pattern') {
           <button type="button" class="chip" data-preset="ext">Remove .jpg</button>
         </div>
         ${findFields('')}
+        <p class="find-count" id="findCount" role="status" hidden></p>
       </fieldset>
       <label>Letter case<select name="caseMode"><option value="keep">Keep as typed</option><option value="lower">lowercase</option><option value="upper">UPPERCASE</option></select></label>
+      <label class="remember"><input type="checkbox" name="onlyChanged"> Only list titles that change</label>
     </div>
     ${previewPane}
   </div>`, 'Rename', async form => {
@@ -1143,7 +1174,11 @@ function renamePhotos(startMode = 'pattern') {
     for (const row of clashes) row.clash = true;
     if (clashes.length) plan.warnings.push(count(clashes.length) + (clashes.length === 1 ? ' new title is' : ' new titles are') + ' already used by other photos in your library.');
     showPlan(plan, n => 'Rename ' + count(n) + (n === 1 ? ' photo' : ' photos'));
-    $('previewRows').innerHTML = previewTable(plan, row => `<td class="old">${esc(row.from) || '<em>Untitled</em>'}</td>
+    $('findCount').hidden = mode !== 'replace' || plan.found == null;
+    $('findCount').textContent = plan.found ? 'Found in ' + count(plan.found) + ' of ' + count(photos.length) + (photos.length === 1 ? ' title.' : ' titles.')
+      : 'Not in any of the ' + count(photos.length) + (photos.length === 1 ? ' title.' : ' titles.');
+    const listed = form.elements.onlyChanged.checked ? {...plan, rows: plan.rows.filter(row => row.changed || row.error)} : plan;
+    $('previewRows').innerHTML = !listed.rows.length && plan.rows.length ? '<p class="preview-more">No titles change.</p>' : previewTable(listed, row => `<td class="old">${esc(row.from) || '<em>Untitled</em>'}</td>
       <td class="arrow" aria-hidden="true">→</td><td class="new">${row.error ? `<span class="row-error">${esc(row.error)}</span>` : esc(row.to)}${row.clash ? '<small class="row-note">Another photo already has this name</small>' : ''}</td>`);
   };
   form.oninput = form.onchange = update;
@@ -1618,6 +1653,18 @@ function renderStats() {
   if (shoots.length) panels.push(panel('Library · date taken', 'Busiest days behind the camera', `${fullDay(shoots[0][0])} is your biggest day, with ${plural(shoots[0][1], 'photo')}.`,
     hbars(shoots.map(([day, value]) => ({key: day, name: fullDay(day), value})))));
 
+  // How titles are named and which file endings they carry. Each row opens a search for those photos.
+  const quoted = text => /\s/.test(text) ? '"' + text.replace(/"/g, '') + '"' : text;
+  const styles = Bulk.titleStyles(photos);
+  if (styles.length) panels.push(panel('Library · names', 'How titles are named', `${esc(styles[0].label)} is the most common style, with ${plural(styles[0].count, 'photo')}.${styles.length > 1 ? ` ${count(styles.length)} styles in all.` : ''}`,
+    hbars(styles.slice(0, 10).map(style => ({key: 'like:' + quoted(style.example), name: style.label, value: style.count, tip: `${style.label}, like ${style.example}: ${count(style.count)}`})), 'stats-search')));
+  const endings = Bulk.fileEndings(photos);
+  if (endings.some(item => item.ending)) {
+    const top = endings[0];
+    panels.push(panel('Library · names', 'File endings in titles', top.ending ? `${percent(top.count, total)} of titles end in .${esc(top.ending)}.` : `${percent(top.count, total)} of titles have no file ending.`,
+      hbars(endings.map(item => ({key: 'ext:' + (item.ending || 'none'), name: item.ending ? '.' + item.ending : 'No file ending', value: item.count})), 'stats-search')));
+  }
+
   // Licences and locations, when Flickr sends them with the library.
   if (photos.some(photo => photo.license !== undefined)) {
     const licences = new Map();
@@ -1645,7 +1692,7 @@ function renderStats() {
   panels.push(panel('Library · health', 'What needs fixing', worst.value ? `${count(worst.value)} photos (${percent(worst.value, total)}) have ${worst.name.toLowerCase()}.` : 'Nothing needs fixing. Nice and tidy.',
     `<ul class="health">${health.map(row => `<li><span>${esc(row.name)}${row.key === 'dateIssue' && dateReasons.size ? `<small>${esc([...dateReasons].map(([reason, n]) => reason + ' ' + count(n)).join(' · '))}</small>` : ''}</span>
       <b>${count(row.value)}</b>
-      <span class="health-actions">${row.value ? `<button class="button" type="button" data-health="${row.key}">Show</button>` : ''}${row.value && fixable.has(row.key) ? `<button class="button" type="button" data-health-fix="${row.key}">Fix…</button>` : ''}
+      <span class="health-actions">${row.value ? `<button class="button" type="button" data-health="${row.key}">Show</button>` : '<span></span>'}${row.value && fixable.has(row.key) ? `<button class="button" type="button" data-health-fix="${row.key}">Fix…</button>` : '<span></span>'}
       <button class="square subtle" type="button" data-health-hide="${row.key}" aria-label="Stop counting ${esc(row.name.toLowerCase())}" title="Stop counting this">×</button></span></li>`).join('')}</ul>
     ${hiddenRows.length ? `<p class="note health-note">Not counted: ${esc(hiddenRows.map(key => healthNames[key]).join(', '))}. <button class="link-button" type="button" data-health-unhide>Count them again</button></p>` : ''}
     ${fineCount ? `<p class="note health-note">${count(fineCount)} ${fineCount === 1 ? 'photo is' : 'photos are'} marked as fine and left out. <button class="link-button" type="button" data-health-unfine>Count ${fineCount === 1 ? 'it' : 'them'} again</button></p>` : ''}
@@ -1661,6 +1708,8 @@ $('statsGrid').onclick = event => {
   if (tag) return openTag(tag.dataset.statsTag);
   const album = target.closest('[data-stats-album]');
   if (album) return browse('all', album.dataset.statsAlbum);
+  const search = target.closest('[data-stats-search]');
+  if (search) return browse('all').then(() => { $('query').value = search.dataset.statsSearch; state.page = 0; render(); });
   const fix = target.closest('[data-health-fix]');
   if (fix) return fixHealth(fix.dataset.healthFix);
   const hide = target.closest('[data-health-hide]');
@@ -2602,7 +2651,7 @@ $('removeTags').onclick = () => removeTags([...state.tagSelected]);
 $('tagFilterChip').onclick = () => { state.tagFilter = ''; state.anchor = ''; render(); $('query').focus(); };
 $('attention').onchange = () => {
   if (['sameName', 'duplicates'].includes($('attention').value)) $('sort').value = 'title';
-  state.limit = pageSize; state.anchor = ''; state.showSelected = false; render();
+  state.page = 0; state.anchor = ''; state.showSelected = false; render();
 };
 $('tagList').onchange = event => {
   const input = event.target.closest('[data-tag-select]');
@@ -2629,7 +2678,7 @@ $('renamePhotos').onclick = () => renamePhotos();
 $('editEach').onclick = editEach;
 $('showSelected').onclick = () => {
   state.showSelected = !state.showSelected;
-  state.limit = Math.max(pageSize, state.selected.size);
+  state.page = 0;
   state.anchor = '';
   render();
   $('showSelected').focus();
@@ -2661,7 +2710,12 @@ $('searchHelp').onclick = event => {
       <tr><td><code>zmo-010..zmo-050</code></td><td>numbered titles in a range (<code>zmo-010..050</code> works too)</td></tr>
       <tr><td><code>taken:2026-11</code></td><td>taken in a year, month or day</td></tr>
       <tr><td><code>after:2026-11-04</code> · <code>before:2026</code></td><td>taken on or after, or before, a date</td></tr>
+      <tr><td><code>starts:ZMO_</code> · <code>ends:_d1</code></td><td>titles that start or end with this</td></tr>
+      <tr><td><code>ext:jpeg</code> · <code>ext:none</code></td><td>titles ending in .jpeg, or with no file ending. <code>-ext:jpg</code> leaves out .jpg</td></tr>
+      <tr><td><code>like:ZMO_001</code></td><td>titles named the same way with any number: ZMO_002 and ZMO_150, but not ZMO001</td></tr>
+      <tr><td><code>like:ZMO001 OR like:ZMO_001</code></td><td>photos that match either side</td></tr>
     </tbody></table>
+    <p>Stats lists how your titles are named and which file endings they have. Click one to see those photos.</p>
     <p>Your selection stays when you search again, so you can pick photos from several searches.</p>`);
 };
 $('newAlbum').onclick = $('createSelected').onclick = () => editAlbum();
@@ -2786,13 +2840,23 @@ $('albumNav').onclick = event => {
 };
 for (const button of document.querySelectorAll('[data-view]')) button.onclick = () => browse(button.dataset.view);
 // Searching and filtering keep the selection, so you can build one up across several searches.
-$('query').oninput = $('filter').onchange = () => { state.limit = pageSize; state.anchor = ''; state.showSelected = false; render(); };
-$('sort').onchange = () => { state.limit = pageSize; render(); };
-$('loadMore').onclick = () => {
-  const previous = state.limit;
-  state.limit += pageSize;
+$('query').oninput = $('filter').onchange = () => { state.page = 0; state.anchor = ''; state.showSelected = false; render(); };
+$('sort').onchange = () => { state.page = 0; render(); };
+for (const pager of [$('pager'), $('pagerTop')]) pager.addEventListener('click', event => {
+  const button = event.target.closest('[data-page]');
+  if (!button || button.disabled) return;
+  const last = Math.ceil(state.matches.length / state.perPage) - 1;
+  goToPage({first: 0, prev: state.page - 1, next: state.page + 1, last}[button.dataset.page]);
+  if (button.disabled) (button.dataset.page === 'next' || button.dataset.page === 'last' ? button.previousElementSibling : button.nextElementSibling)?.focus?.();
+});
+$('pageNumber').onchange = () => goToPage(Math.trunc(Number($('pageNumber').value) || 1) - 1);
+// A new page size keeps the first photo on screen in view.
+$('perPage').onchange = () => {
+  const firstShown = state.page * state.perPage;
+  state.perPage = Number($('perPage').value);
+  try { localStorage.setItem('flickrManager.perPage', String(state.perPage)); } catch {}
+  state.page = Math.floor(firstShown / state.perPage);
   render();
-  $('grid').querySelectorAll('.thumb')[previous]?.focus();
 };
 $('clear').onclick = () => { clearSelection(); render(); $('selectMatching').focus(); };
 $('selectMatching').onclick = () => {
@@ -2817,7 +2881,6 @@ function pickPhoto(id, checked, range) {
   }
   state.anchor = id;
   if (ids.length > 1 || state.reorder) {
-    state.limit = Math.max(state.limit, Math.max(from, to) + 1);
     render();
     $('grid').querySelector('[data-select="' + CSS.escape(id) + '"]')?.focus({preventScroll:true});
     return;
@@ -2930,6 +2993,12 @@ document.addEventListener('keydown', event => {
   } else if (event.key === '/' && !event.ctrlKey && !event.metaKey && !state.reorder) {
     event.preventDefault();
     $(tagsView ? 'tagQuery' : 'query').focus();
+  } else if ((event.key === 'ArrowLeft' || event.key === 'ArrowRight') && !event.ctrlKey && !event.metaKey && !event.shiftKey && !$('pager').hidden) {
+    // Left and right arrows turn the page, unless the focus is in a field.
+    const next = state.page + (event.key === 'ArrowRight' ? 1 : -1);
+    if (next < 0 || next * state.perPage >= state.matches.length) return;
+    event.preventDefault();
+    goToPage(next);
   }
 });
 

@@ -68,10 +68,10 @@ test('flags titles it cannot build instead of sending them', () => {
 
 test('description modes', () => {
   const two = photos.slice(0, 2);
-  const plan = mode => planDescriptions(two, { mode, text: 'SMASH! 2026 · {title}', separator: 'blank' });
-  assert.deepEqual(plan('append').rows.map(row => row.to), ['Old\n\nSMASH! 2026 · ZMO-010', 'SMASH! 2026 · ZMO-002']);
-  assert.deepEqual(plan('prepend').rows.map(row => row.to), ['SMASH! 2026 · ZMO-010\n\nOld', 'SMASH! 2026 · ZMO-002']);
-  assert.deepEqual(plan('replace').rows.map(row => row.to), ['SMASH! 2026 · ZMO-010', 'SMASH! 2026 · ZMO-002']);
+  const plan = mode => planDescriptions(two, { mode, text: 'Expo 2026 · {title}', separator: 'blank' });
+  assert.deepEqual(plan('append').rows.map(row => row.to), ['Old\n\nExpo 2026 · ZMO-010', 'Expo 2026 · ZMO-002']);
+  assert.deepEqual(plan('prepend').rows.map(row => row.to), ['Expo 2026 · ZMO-010\n\nOld', 'Expo 2026 · ZMO-002']);
+  assert.deepEqual(plan('replace').rows.map(row => row.to), ['Expo 2026 · ZMO-010', 'Expo 2026 · ZMO-002']);
   assert.deepEqual(planDescriptions(two, { mode: 'clear' }).rows.map(row => row.changed), [true, false]);
   const swap = planDescriptions(two, { mode: 'findReplace', find: 'old', replace: 'New' });
   assert.deepEqual(swap.rows.map(row => row.to), ['New', '']);
@@ -89,11 +89,11 @@ test('spots tags that are one letter apart but not different numbers', () => {
   assert.equal(oneEditApart('redsea', 'readsea'), true);
   assert.equal(oneEditApart('sealife', 'sealifes'), true);
   assert.equal(oneEditApart('beach', 'beech'), true);
-  assert.equal(oneEditApart('smash2025', 'smash2026'), false);
+  assert.equal(oneEditApart('expo2025', 'expo2026'), false);
   assert.equal(oneEditApart('cat', 'dogs'), false);
   const groups = similarTagGroups([
     { clean: 'redsea', count: 5 }, { clean: 'readsea', count: 1 }, { clean: 'redseas', count: 2 },
-    { clean: 'smash2025', count: 3 }, { clean: 'smash2026', count: 3 }, { clean: 'sky', count: 9 }, { clean: 'skye', count: 1 },
+    { clean: 'expo2025', count: 3 }, { clean: 'expo2026', count: 3 }, { clean: 'sky', count: 9 }, { clean: 'skye', count: 1 },
   ]);
   assert.deepEqual(groups.map(group => group.map(tag => tag.clean)), [['redsea', 'redseas', 'readsea']]);
 });
@@ -163,8 +163,8 @@ test('flags suspicious dates and duplicate uploads', () => {
 test('search understands words, phrases, fields, exclusions, dates and number ranges', () => {
   const { parseSearch, matchesSearch } = globalThis.FlickrBulk;
   const library = [
-    { id: '1', title: 'ZMO-001', description: 'Opening night on the main stage', tags: ['smash', 'cosplay'], taken: '2026-11-04 10:00:00' },
-    { id: '2', title: 'ZMO-010', description: 'Blurry crowd shot', tags: ['smash'], taken: '2026-11-05 12:00:00' },
+    { id: '1', title: 'ZMO-001', description: 'Opening night on the main stage', tags: ['expo', 'cosplay'], taken: '2026-11-04 10:00:00' },
+    { id: '2', title: 'ZMO-010', description: 'Blurry crowd shot', tags: ['expo'], taken: '2026-11-05 12:00:00' },
     { id: '3', title: 'zmo_050', description: '', tags: ['sealife'], taken: '2026-10-01 09:00:00' },
     { id: '4', title: 'Sunset at Bondi', description: 'Golden hour', tags: [], taken: '2025-12-31 19:00:00' },
     { id: '5', title: 'Lunch 10:30', description: '', tags: [], taken: '2026-11-04 10:30:00', takenUnknown: true },
@@ -173,7 +173,7 @@ test('search understands words, phrases, fields, exclusions, dates and number ra
   assert.deepEqual(find(''), ['1', '2', '3', '4', '5']);
   assert.deepEqual(find('zmo'), ['1', '2', '3']);
   assert.deepEqual(find('"opening night"'), ['1']);
-  assert.deepEqual(find('smash -blurry'), ['1']);
+  assert.deepEqual(find('expo -blurry'), ['1']);
   assert.deepEqual(find('tag:cosplay'), ['1']);
   assert.deepEqual(find('tag:"Sea Life"'), ['3'], 'tag search uses Flickr’s clean form');
   assert.deepEqual(find('sea'), ['3'], 'plain words match tags too');
@@ -239,11 +239,11 @@ test('adds text to the start and end, keeping the file ending last', () => {
   const { planRename } = globalThis.FlickrBulk;
   const photos = [
     { id: '1', title: 'BLP047.jpg', taken: '2026-11-20 10:00:00' },
-    { id: '2', title: 'SMASH26_BKA001_d1.jpg', taken: '2026-11-20 11:00:00' },
+    { id: '2', title: 'EVENT26_BKA001_d1.jpg', taken: '2026-11-20 11:00:00' },
     { id: '3', title: 'Sunset', taken: '2026-11-21 18:00:00' },
   ];
-  const plan = planRename(photos, { mode: 'affix', prefix: 'SMASH26_', suffix: '_d1', keepExtension: true, order: 'shown' });
-  assert.deepEqual(plan.rows.map(row => [row.to, row.changed]), [['SMASH26_BLP047_d1.jpg', true], ['SMASH26_BKA001_d1.jpg', false], ['SMASH26_Sunset_d1', true]]);
+  const plan = planRename(photos, { mode: 'affix', prefix: 'EVENT26_', suffix: '_d1', keepExtension: true, order: 'shown' });
+  assert.deepEqual(plan.rows.map(row => [row.to, row.changed]), [['EVENT26_BLP047_d1.jpg', true], ['EVENT26_BKA001_d1.jpg', false], ['EVENT26_Sunset_d1', true]]);
   const dated = planRename(photos.slice(0, 1), { mode: 'affix', prefix: '{date} ', keepExtension: false });
   assert.equal(dated.rows[0].to, '2026-11-20 BLP047.jpg');
   assert.deepEqual(planRename(photos, { mode: 'affix', prefix: '', suffix: '' }).warnings, ['Enter text to add to the start or the end.']);
@@ -266,4 +266,32 @@ test('finds photos that share a name, whatever the case or file ending', () => {
   assert.deepEqual([...sameNameIds(photos)].sort(), ['1', '2']);
   const plan = planRename([{ id: 'a', title: 'x' }, { id: 'b', title: 'y' }], { mode: 'replace', find: '^.*$', replace: 'BKA001', regex: true });
   assert.match(plan.warnings.join(' '), /share a title/);
+});
+
+test('searches by how titles start, end, their file ending and naming style', () => {
+  const { parseSearch, matchesSearch, titleStyles, fileEndings } = globalThis.FlickrBulk;
+  const photos = ['ZMO_001.jpg', 'ZMO_150', 'ZMO001', 'ZMO002.jpeg', 'BLP_047.jpg', 'BLP_046.jpg', 'Sunset', 'IMG_4402.JPG']
+    .map((title, index) => ({ id: String(index), title, tags: [] }));
+  const find = query => photos.filter(photo => matchesSearch(photo, parseSearch(query))).map(photo => photo.title);
+  assert.deepEqual(find('like:ZMO_001'), ['ZMO_001.jpg', 'ZMO_150']);
+  assert.deepEqual(find('like:zmo001'), ['ZMO001', 'ZMO002.jpeg']);
+  assert.deepEqual(find('like:ZMO_001 OR like:ZMO001'), ['ZMO_001.jpg', 'ZMO_150', 'ZMO001', 'ZMO002.jpeg']);
+  assert.deepEqual(find('starts:blp_'), ['BLP_047.jpg', 'BLP_046.jpg']);
+  assert.deepEqual(find('ends:.jpeg'), ['ZMO002.jpeg']);
+  assert.deepEqual(find('ends:_150'), ['ZMO_150']);
+  assert.deepEqual(find('ext:jpg'), ['ZMO_001.jpg', 'BLP_047.jpg', 'BLP_046.jpg', 'IMG_4402.JPG']);
+  assert.deepEqual(find('ext:none'), ['ZMO_150', 'ZMO001', 'Sunset']);
+  assert.deepEqual(find('starts:zmo -ext:jpg'), ['ZMO_150', 'ZMO001', 'ZMO002.jpeg']);
+  assert.deepEqual(titleStyles(photos).map(style => [style.label, style.count]), [['BLP_###', 2], ['ZMO_###', 2], ['ZMO###', 2]]);
+  assert.deepEqual(fileEndings(photos), [{ ending: 'jpg', count: 4 }, { ending: '', count: 3 }, { ending: 'jpeg', count: 1 }]);
+});
+
+test('find and replace says how many titles the find text is in', () => {
+  const { planRename } = globalThis.FlickrBulk;
+  const photos = [{ id: '1', title: 'JBU157.jpg' }, { id: '2', title: 'ZMO_001' }, { id: '3', title: 'zmo_002' }];
+  assert.equal(planRename(photos, { mode: 'replace', find: 'ZMO', replace: 'X' }).found, 2);
+  assert.equal(planRename(photos, { mode: 'replace', find: 'ZMO', replace: 'X', matchCase: true }).found, 1);
+  assert.equal(planRename(photos, { mode: 'replace', find: '^jbu\\d+', replace: 'X', regex: true }).found, 1);
+  assert.equal(planRename(photos, { mode: 'replace', find: 'ABC', replace: 'X' }).found, 0);
+  assert.equal(planRename(photos, { pattern: 'p_{n}' }).found, null);
 });

@@ -10,18 +10,19 @@ I built Flickr Manager so I could type part of a photo title in a large album an
 
 ## What you can do
 
-- **Rename in bulk.** Number photos in order from any starting number (ZMO-001, ZMO-002 → zmo_001, zmo_002, or start at 100), keep each photo's existing number (ZMO003-Edit stays 003), add text to the start or end (BLP047.jpg → SMASH26_BLP047_d1.jpg), or find and replace. `{name}` is the title without .jpg and `{date}` the date taken. You see every new title before anything changes, with a warning when a new title is already used by another photo.
+- **Rename in bulk.** Number photos in order from any starting number (ZMO-001, ZMO-002 → zmo_001, zmo_002, or start at 100), keep each photo's existing number (ZMO003-Edit stays 003), add text to the start or end (BLP047.jpg → EVENT26_BLP047_d1.jpg), or find and replace. `{name}` is the title without .jpg and `{date}` the date taken. You see every new title before anything changes, with a warning when a new title is already used by another photo.
 - **Rewrite descriptions in bulk.** Add text to the start or end, replace, clear, find and replace, or copy one photo's description and tags to the rest. `{title}`, `{date}` and `{n}` fill in for each photo. **Edit one by one** gives you a row per photo when each needs its own words.
 - **Tags.** Tags show as chips you can remove with one click. Type a tag and press Enter or a comma to add it, and a tag with spaces stays one tag. Suggestions come from tags that usually go with the photo, the album you're in and your most used tags. Add and remove tags across a selection the same way. The Tags page shows every tag with its count, spots look-alike spellings like redsea and readsea, and renames, merges or removes a tag on all its photos.
 - **Dates.** Move dates taken by a set amount when the camera clock was wrong, set one date for a batch, read the date from titles like IMG_20231104_103000 or PXL_…, or use the upload date.
 - **Find what needs fixing.** Filter to photos with no description, no tags, no title, camera filenames like IMG_1234, no date taken, dates that look wrong, likely duplicate uploads, or the same name as another photo (two cameras that both made BKA001.jpg).
-- **Search properly.** Search titles, descriptions and tags, with exact phrases, exclusions, tags, dates and number ranges (see [Search](#search)).
+- **Search properly.** Search titles, descriptions and tags, with exact phrases, exclusions, tags, dates, number ranges, how titles start or end, their file ending and naming style (see [Search](#search)).
+- **Pages.** Show 10, 25, 50, 100 or 200 photos a page and move with the arrows or the ← and → keys.
 - **Select like a file manager.** Shift-click for a range, Ctrl-click (⌘-click on a Mac) to pick photos, or turn on Select mode. Your selection stays while you search again.
 - **Albums.** Create an album from a selection with the cover and order you choose, add or move photos (including into a new album), pick a cover from the album's photos in **Edit album**, and drag to reorder.
 - **Upload** files or whole folders into an existing or new album, with speed, time remaining and resume.
 - **Undo bulk edits.** Before every bulk edit and tag change, the app saves the titles, descriptions, tags and dates it's about to change. **Undo** appears when the job finishes, and **Backups** at the bottom of the sidebar lists the last 50, so you can undo older ones or download them.
 - **Delete safely.** Deleting shows the photos first, asks you to type *delete* for big batches, and offers to just remove them from the album instead.
-- **Stats.** All-time views, views per day for the last two weeks, your most viewed photos and where views come from (these need Flickr Pro stats). Alongside them: uploads per year and month, who can see your photos, top tags, biggest and most viewed albums, most faved photos, your busiest shooting days, licences and how many photos have a location. **What needs fixing** shows each problem's photos or opens the tool that fixes them. Use × to stop counting a check you don't care about, or select photos and choose **Mark as fine** to leave them out of one.
+- **Stats.** All-time views, views per day for the last two weeks, your most viewed photos and where views come from (these need Flickr Pro stats). Alongside them: uploads per year and month, who can see your photos, top tags, biggest and most viewed albums, most faved photos, your busiest shooting days, licences, how many photos have a location, how your titles are named (BLP_###, ZMO### …) and which file endings they carry. Click a naming style or ending to see those photos. **What needs fixing** shows each problem's photos or opens the tool that fixes them. Use × to stop counting a check you don't care about, or select photos and choose **Mark as fine** to leave them out of one.
 - **Light and dark.** The app follows your computer's light or dark setting, or you can pick one at the bottom of the sidebar.
 - **Stays inside Flickr's limits.** Flickr asks each API key to stay under 3,600 calls an hour, and has switched off keys that went over. Flickr Manager counts every call (uploads included). Big jobs pause just under the limit with a countdown, then carry on by themselves.
 - **Copes with hiccups.** When Flickr is busy or the connection drops, calls are retried. An upload whose reply got lost is checked against Flickr's duplicate detection, so a retry never stores a second copy.
@@ -91,6 +92,10 @@ Search looks in titles, descriptions and tags, and every word has to match. Pres
 | `zmo-010..zmo-050` | numbered titles in that range (`zmo-010..050` works too) |
 | `taken:2026-11` | taken in that year, month or day |
 | `after:2026-11-04` · `before:2026` | taken on or after, or before, a date |
+| `starts:ZMO_` · `ends:_d1` | titles that start or end with this (`ends:` looks past .jpg) |
+| `ext:jpeg` · `ext:none` | titles ending in .jpeg, or with no file ending (`-ext:jpg` leaves .jpg out) |
+| `like:ZMO_001` | titles named the same way with any number: ZMO_002 and ZMO_150, but not ZMO001 |
+| `like:ZMO001 OR like:ZMO_001` | photos that match either side |
 
 ## Keyboard and mouse
 
@@ -101,6 +106,7 @@ Search looks in titles, descriptions and tags, and every word has to match. Pres
 | Ctrl+A (⌘A) | select every photo that matches |
 | Esc | clear the selection |
 | `/` | jump to search |
+| ← → | previous or next page |
 
 ## Updating
 

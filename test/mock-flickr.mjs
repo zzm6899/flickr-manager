@@ -23,7 +23,7 @@ const thumb = (label, i) => 'data:image/svg+xml,' + encodeURIComponent(
 
 function initialState() {
   const titles = ['ZMO-001', 'ZMO-002', 'ZMO-003', 'ZMO-010', 'ZMO-011', 'ZMO-100', 'Sunset at Bondi', 'IMG_4402.jpg'];
-  const tags = [['smash', 'Sea Life'], ['smash', 'sealife', 'cosplay'], ['Red Sea'], ['readsea'], [], [], ['beach', 'Sea Life'], []];
+  const tags = [['expo', 'Sea Life'], ['expo', 'sealife', 'cosplay'], ['Red Sea'], ['readsea'], [], [], ['beach', 'Sea Life'], []];
   const photos = titles.map((title, i) => ({
     id: String(5000 + i), title, description: i === 0 ? 'Opening ceremony' : '', tags: tags[i],
     ispublic: i % 3 ? 1 : 0, isfriend: 0, isfamily: 0, dateupload: 1795600000 + i * 3600,
@@ -33,9 +33,14 @@ function initialState() {
   // A photo Flickr has no date for, and a second upload of an existing photo.
   photos.push({ ...photos[7], id: '5008', title: 'Mystery shot', tags: [], datetaken: '2026-11-25 09:00:00', datetakenunknown: 1, dateupload: 1795700000 });
   photos.push({ ...photos[6], id: '5009', tags: [], dateupload: 1795800000 });
+  // MOCK_EXTRA_PHOTOS adds that many older numbered photos (JBU001.jpg…), for testing pages.
+  for (let n = 1; n <= Number(process.env.MOCK_EXTRA_PHOTOS || 0); n++) {
+    photos.push({ id: String(6000 + n), title: `JBU${String(n).padStart(3, '0')}.jpg`, description: '', tags: [], ispublic: 1, isfriend: 0, isfamily: 0,
+      dateupload: 1795000000 + n * 60, datetaken: '2026-10-01 09:00:00', views: 0, license: 0, faves: 0, comments: 0, latitude: 0, longitude: 0 });
+  }
   return {
     photos,
-    albums: [{ id: '72157700000000001', title: 'SMASH! 2026', description: 'Day one', photos: ['5000', '5001', '5002', '5003', '5004', '5005'] }],
+    albums: [{ id: '72157700000000001', title: 'Expo 2026', description: 'Day one', photos: ['5000', '5001', '5002', '5003', '5004', '5005'] }],
     calls: [],
   };
 }
@@ -123,7 +128,7 @@ function rest(params) {
   }
   if (method === 'flickr.stats.getPhotostreamDomains') {
     if (!params.get('date')) return failure(3, 'Invalid date');
-    return json({ domains: { page: 1, pages: 1, perpage: 10, total: 3, domain: [{ name: 'flickr.com', views: 120 }, { name: 'google.com', views: 34 }, { name: 'smash.org.au', views: 12 }] }, stat: 'ok' });
+    return json({ domains: { page: 1, pages: 1, perpage: 10, total: 3, domain: [{ name: 'flickr.com', views: 120 }, { name: 'google.com', views: 34 }, { name: 'photos.example.org', views: 12 }] }, stat: 'ok' });
   }
   const album = () => db.albums.find(item => item.id === params.get('photoset_id'));
   if (method === 'flickr.photosets.create') {
