@@ -371,8 +371,18 @@
   const stemKey = value => String(value).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const tagKey = value => String(value).toLowerCase().replace(/[^\p{L}\p{N}:=]/gu, '');
 
+  // Splits a search at each OR that's outside quotes, so "rock OR roll" stays one phrase.
+  function orSides(query) {
+    const sides = [''];
+    for (const part of String(query ?? '').match(/"[^"]*"?|\s+OR\s+|[^"\s]+|\s+/g) || []) {
+      if (/^\s+OR\s+$/.test(part)) sides.push('');
+      else sides[sides.length - 1] += part;
+    }
+    return sides.filter(side => side.trim());
+  }
+
   function parseSearch(query) {
-    const sides = String(query ?? '').split(/\s+OR\s+/).filter(side => side.trim());
+    const sides = orSides(query);
     if (sides.length > 1) return [{kind: 'or', negate: false, groups: sides.map(parseSearch)}];
     const terms = [];
     const pattern = /(-?)(?:([a-z]+):)?(?:"([^"]*)"?|(\S+))/gi;

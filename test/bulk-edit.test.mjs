@@ -282,6 +282,13 @@ test('searches by how titles start, end, their file ending and naming style', ()
   assert.deepEqual(find('ext:jpg'), ['ZMO_001.jpg', 'BLP_047.jpg', 'BLP_046.jpg', 'IMG_4402.JPG']);
   assert.deepEqual(find('ext:none'), ['ZMO_150', 'ZMO001', 'Sunset']);
   assert.deepEqual(find('starts:zmo -ext:jpg'), ['ZMO_150', 'ZMO001', 'ZMO002.jpeg']);
+  // OR inside quotes is part of the phrase, not a split.
+  const songs = [{ id: 'a', title: 'rock OR roll', tags: [] }, { id: 'b', title: 'rock', tags: [] }, { id: 'c', title: 'roll', tags: [] }];
+  const pick = query => songs.filter(photo => matchesSearch(photo, parseSearch(query))).map(photo => photo.id);
+  assert.deepEqual(pick('"rock OR roll"'), ['a']);
+  assert.deepEqual(pick('title:"rock OR roll"'), ['a']);
+  assert.deepEqual(pick('"rock OR roll" OR title:roll'), ['a', 'c']);
+  assert.deepEqual(pick('rock OR roll'), ['a', 'b', 'c']);
   assert.deepEqual(titleStyles(photos).map(style => [style.label, style.count]), [['BLP_###', 2], ['ZMO_###', 2], ['ZMO###', 2]]);
   assert.deepEqual(fileEndings(photos), [{ ending: 'jpg', count: 4 }, { ending: '', count: 3 }, { ending: 'jpeg', count: 1 }]);
 });
