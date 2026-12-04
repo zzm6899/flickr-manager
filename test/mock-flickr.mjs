@@ -41,7 +41,7 @@ function initialState() {
   const albums = [{ id: '72157700000000001', title: 'Expo 2026', description: 'Day one', photos: ['5000', '5001', '5002', '5003', '5004', '5005'] }];
   // MOCK_EXTRA_ALBUMS adds albums named like "Show 26 | Stage 1", for testing grouped albums.
   for (let n = 1; n <= Number(process.env.MOCK_EXTRA_ALBUMS || 0); n++) {
-    albums.push({ id: String(72157700000000100 + n), title: `Show 26 | Stage ${n}`, description: '', photos: ['5000', '5001', '5002'].slice(0, 1 + n % 3), created: 1790000000 + n * 86400 });
+    albums.push({ id: '72157700000' + String(100000 + n), title: `Show 26 | Stage ${n}`, description: '', photos: ['5000', '5001', '5002'].slice(0, 1 + n % 3), created: 1790000000 + n * 86400 });
   }
   return {
     photos,
