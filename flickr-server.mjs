@@ -2,7 +2,7 @@ import http from 'node:http';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import { readFile, readdir, writeFile, rename, copyFile, mkdir, stat, chmod, rm } from 'node:fs/promises';
-import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
+import { existsSync, readFileSync, realpathSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -1033,8 +1033,13 @@ const platformAssets = () => {
 // The Node.js that ships with the app sits in a "runtime" folder beside the app files (Windows,
 // and copies started from the scripts) or beside the app folder (the Mac app's copy in
 // Application Support). Only that copy is ever replaced; a Node.js installed separately is left alone.
+// Paths are compared after resolving links (macOS's /var is /private/var) and, on Windows, ignoring case.
+const samePath = path => {
+  try { const real = realpathSync.native(path); return isWindows ? real.toLowerCase() : real; }
+  catch { return ''; }
+};
 const runtimeDir = [join(appDir, 'runtime'), join(appDir, '..', 'runtime')].map(dir => resolve(dir))
-  .find(dir => dir === resolve(dirname(process.execPath))) || '';
+  .find(dir => samePath(dir) && samePath(dir) === samePath(dirname(process.execPath))) || '';
 const runtimeAsset = () => {
   const arch = process.arch === 'arm64' ? 'ARM64' : 'x64';
   const label = isMac ? (process.arch === 'arm64' ? 'macOS-Apple-Silicon' : 'macOS-Intel') : isWindows ? `Windows-${arch}` : `Linux-${arch}`;

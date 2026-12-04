@@ -48,7 +48,8 @@ function release({ tag = 'v9.9.9', checksum, minNode = 22, node, runtime, runtim
   return dir;
 }
 
-const runtimeName = `Flickr-Manager-runtime-Linux-${process.arch === 'arm64' ? 'ARM64' : 'x64'}.zip`;
+const runtimeName = `Flickr-Manager-runtime-${process.platform === 'darwin' ? (process.arch === 'arm64' ? 'macOS-Apple-Silicon' : 'macOS-Intel') :
+  `Linux-${process.arch === 'arm64' ? 'ARM64' : 'x64'}`}.zip`;
 const fakeNode = version => `#!/bin/sh\necho v${version}\n`;
 
 // A copy of the app with its own "bundled" Node.js in runtime/, like the downloads.

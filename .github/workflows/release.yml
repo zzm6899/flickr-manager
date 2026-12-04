@@ -259,7 +259,7 @@ jobs:
           $status = Wait-Status
           if ("v$($status.node)" -ne $older) { throw "Expected Node.js $older before the update, got $($status.node)." }
           $result = Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8765/api/update' -Headers @{ Origin = 'http://127.0.0.1:8765' } -ContentType 'application/json' -Body '{}'
-          if ($result.runtime -ne $current) { throw "The update didn't install Node.js $current: $($result | ConvertTo-Json -Compress)" }
+          if ($result.runtime -ne $current) { throw "The update didn't install Node.js ${current}: $($result | ConvertTo-Json -Compress)" }
           Start-Sleep -Seconds 2
           $status = Wait-Status
           if ($status.node -ne $current) { throw "After the restart it runs Node.js $($status.node), not $current." }
