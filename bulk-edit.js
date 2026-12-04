@@ -15,6 +15,12 @@
     return match ? {stem: match[1], number: match[2], tail: match[3]} : null;
   }
 
+  // Endings that editors and phones add after the frame number: a file extension, a copy number like
+  // " (2)" or "-2", and edit labels like "-Edit" or "_HDR". They're skipped when finding a photo's number.
+  const fileEnding = /\.(?:jpe?g|png|heic|heif|tiff?|dng|raw|cr[23]|nef|arw|webp|gif)$/i;
+  const editEnding = /(?:\s*\(\d+\)|(?<=\d)-\d{1,2}|[ _-](?:edit|copy|hdr|pano|enhanced|final)(?:[ _-][a-z0-9]+)*)+$/i;
+  const frameNumber = title => lastNumber(String(title ?? '').replace(fileEnding, '').replace(editEnding, ''));
+
   function commonPrefix(values) {
     if (!values.length) return '';
     let prefix = values[0];
@@ -29,7 +35,7 @@
 
   // Suggests a starting pattern from the selected titles, e.g. ZMO-001, ZMO-002 -> "ZMO-{n}", 3 digits.
   function suggestPattern(titles) {
-    const parts = titles.map(lastNumber);
+    const parts = titles.map(frameNumber);
     const numbered = parts.filter(Boolean);
     const digits = Math.max(3, ...numbered.map(part => part.number.length));
     if (numbered.length && numbered.length === parts.length) {
@@ -96,7 +102,7 @@
       if (mode === 'pattern') {
         let number = pad(start + index, digits);
         if (spec.numbering === 'keep') {
-          const existing = lastNumber(from);
+          const existing = frameNumber(from);
           if (existing) number = existing.number.length >= digits ? existing.number : pad(Number(existing.number), digits);
           else { number = ''; error = 'No number in the current title.'; }
         }
@@ -352,7 +358,7 @@
     const taken = photo.takenUnknown ? '' : String(photo.taken ?? '');
     switch (term.kind) {
       case 'range': {
-        const part = lastNumber(title);
+        const part = frameNumber(title);
         return Boolean(part) && stemKey(part.stem) === term.stem && Number(part.number) >= term.low && Number(part.number) <= term.high;
       }
       case 'title': return title.includes(term.value);

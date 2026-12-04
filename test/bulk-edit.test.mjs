@@ -218,3 +218,19 @@ test('dates can come from the title or the upload time', () => {
   assert.ok(planDates(photos, { mode: 'set' }).warnings.includes('Choose a date and time.'));
 });
 
+
+test('keeps the frame number when titles have copy or edit endings', () => {
+  const { planRename, suggestPattern, matchesSearch, parseSearch } = globalThis.FlickrBulk;
+  const titles = ['ZMO001', 'ZMO002 (2)', 'ZMO003-2', 'ZMO004_HDR', 'ZMO005.jpg', 'ZMO006-Edit-2.jpg', 'ZMO007-Enhanced-NR', 'ZMO-09'];
+  const photos = titles.map((title, index) => ({ id: String(index), title }));
+  const plan = planRename(photos, { pattern: 'zmo_{n}', numbering: 'keep', digits: 3, order: 'shown' });
+  assert.deepEqual(plan.rows.map(row => row.to), ['zmo_001', 'zmo_002', 'zmo_003', 'zmo_004', 'zmo_005', 'zmo_006', 'zmo_007', 'zmo_009']);
+  assert.deepEqual(plan.warnings, []);
+  assert.deepEqual(suggestPattern(['ZMO001-Edit', 'ZMO002 (2)', 'ZMO003']), { pattern: 'ZMO{n}', digits: 3 });
+  // An edit and its original land on the same name, and the preview says so.
+  const pair = planRename([{ id: 'a', title: 'ZMO001' }, { id: 'b', title: 'ZMO001-Edit' }], { pattern: 'zmo_{n}', numbering: 'keep', digits: 3 });
+  assert.match(pair.warnings[0], /share a title/);
+  // Range searches read the same number, so ZMO003-2 is inside zmo001..zmo005 and not mistaken for 2.
+  assert.ok(matchesSearch({ title: 'ZMO003-2', tags: [] }, parseSearch('zmo001..zmo005')));
+  assert.ok(!matchesSearch({ title: 'ZMO010-2', tags: [] }, parseSearch('zmo001..zmo005')));
+});
