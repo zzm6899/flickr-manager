@@ -6,21 +6,24 @@ https://github.com/zzm6899/flickr-manager
 
 Start it
 --------
-Windows: extract the whole ZIP first (right-click, Extract All). Then
-double-click Start Flickr Manager.cmd. If Windows asks whether to run a
-downloaded file, choose Run.
+Windows (installed): open Flickr Manager from the Start menu.
+Windows (portable ZIP): extract the whole ZIP first (right-click, Extract
+All), then double-click Flickr Manager.exe. If Windows says "Windows
+protected your PC", choose More info, then Run anyway.
 
-macOS: double-click Start Flickr Manager.command. The first time, macOS
-says it's from an unidentified developer. Right-click the file, choose
-Open, then choose Open again. You only need to do this once.
+The app opens in your browser and its icon sits by the clock. Click the icon
+to open the app again. Right-click it to Show log or Quit. You can also
+choose Quit at the bottom of the app's sidebar.
 
-A black window (Windows) or Terminal (macOS) opens, then the app opens in
-your browser. Keep that window open while you use the app. Close it or
-press Ctrl+C in it when you're done. If the browser doesn't open, copy the
-address shown in the window, usually http://127.0.0.1:8765/.
+macOS: open Flickr Manager from Applications. The first time, macOS says it
+can't check the app. Open System Settings, then Privacy & Security, scroll
+to Security and choose Open Anyway. You only do this once.
 
-The ZIPs include Node.js. If you downloaded the source code instead,
-install Node.js 22 or newer from https://nodejs.org/en/download.
+If the browser doesn't open, go to http://127.0.0.1:8765/.
+
+Running from the source code instead? Install Node.js 22 or newer from
+https://nodejs.org/en/download, then double-click Start Flickr Manager.cmd
+(Windows) or Start Flickr Manager.command (macOS).
 
 Get a Flickr API key (once)
 ---------------------------
@@ -75,6 +78,15 @@ Things to try
   and can remove photos from just the album instead. Flickr asks for a
   separate approval the first time. Your selection is kept while you do.
 
+Flickr's hourly limit
+---------------------
+Flickr asks each API key to stay under 3,600 calls an hour. Every photo
+edited or uploaded is at least one call, because Flickr has no call that
+changes many photos at once. Flickr Manager counts the calls. Near the limit,
+bulk jobs pause with a countdown and then carry on. Stop after current works
+while they wait. If Flickr is busy or the connection drops, calls are tried
+again, and a retried upload never stores a second copy.
+
 Updates
 -------
 Flickr Manager checks GitHub when it opens and every few hours. When a new
@@ -97,15 +109,18 @@ Problems
 - Flickr doesn't recognise the key, or rejects the secret: copy both again
   from https://www.flickr.com/services/apps/by/me into API settings.
 - Flickr rejects the request time: turn on automatic date and time.
-- Another copy is running: close its window first. The app tries port 8765,
-  then 8766, then any free port. If you set PORT yourself, only that port
-  is used.
+- Nothing seems to happen: it may already be running. Click its icon by the
+  clock (Windows) or open the app again (Mac). On Windows, right-click the
+  icon and choose Show log. On a Mac the log is in
+  ~/Library/Logs/Flickr Manager.log.
+- The app tries port 8765, then 8766, then any free port. If you set PORT
+  yourself, only that port is used.
 
-Share the folder
-----------------
-Send the whole folder or ZIP. Recipients use their own API key and
-authorize their own Flickr account. Keep credentials out of anything you
-share.
+Share it
+--------
+Send the link to https://github.com/zzm6899/flickr-manager/releases/latest
+or the whole folder. Recipients use their own API key and authorize their
+own Flickr account. Keep credentials out of anything you share.
 
 Montserrat is (c) The Montserrat Project Authors, under the SIL Open Font
 License in montserrat-OFL.txt.

@@ -1,6 +1,6 @@
 # Flickr Manager
 
-A portable app by Zac Morgan for organizing a Flickr library from your browser. It runs on Windows and macOS, it's free, and your keys and photos only ever go between your computer and Flickr.
+An app by Zac Morgan for organizing a Flickr library. It installs like any other app on Windows and macOS and opens in your browser. It's free, and your keys and photos only ever go between your computer and Flickr.
 
 ## Why I built it
 
@@ -22,29 +22,33 @@ I built Flickr Manager so I could type part of a photo title in a large album an
 - **Delete safely.** Deleting shows the photos first, asks you to type *delete* for big batches, and offers to just remove them from the album instead.
 - **Stats.** All-time views, views per day for the last two weeks, your most viewed photos and where views come from (these need Flickr Pro stats). Alongside them: uploads per year and month, who can see your photos, top tags, biggest albums, and a list of what needs fixing that jumps straight to those photos.
 - **Light and dark.** The app follows your computer's light or dark setting, or you can pick one at the bottom of the sidebar.
+- **Stays inside Flickr's limits.** Flickr asks each API key to stay under 3,600 calls an hour, and has switched off keys that went over. Flickr Manager counts every call (uploads included). Big jobs pause just under the limit with a countdown, then carry on by themselves.
+- **Copes with hiccups.** When Flickr is busy or the connection drops, calls are retried. An upload whose reply got lost is checked against Flickr's duplicate detection, so a retry never stores a second copy.
 - **Updates itself.** New versions install automatically when nothing is running, or you can switch that off and update with one click.
 
 ## Set it up
 
 You need a Flickr account with **Flickr Pro** to create an API key, and about five minutes the first time.
 
-### 1. Download and start the app
+### 1. Install the app
 
 **Windows (10 or 11)**
 
-1. Download the ZIP for your PC: [Windows x64](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-Windows-x64.zip) for most PCs, or [Windows on ARM](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-Windows-ARM64.zip) for Snapdragon laptops.
-2. Right-click the ZIP, choose **Extract All**, and open the extracted folder. Don't run it from inside the ZIP.
-3. Double-click **Start Flickr Manager.cmd**. If Windows asks whether to run a downloaded file, choose **Run**.
-4. A black window opens, then the app opens in your browser. Keep the black window open while you use the app.
+1. Download the installer for your PC: [Windows x64](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-Setup-Windows-x64.exe) for most PCs, or [Windows on ARM](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-Setup-Windows-ARM64.exe) for Snapdragon laptops.
+2. Open it. Windows may say *Windows protected your PC*, because the app isn't from a paid-up publisher. Choose **More info**, then **Run anyway**.
+3. The installer doesn't need an administrator password and takes a few seconds. Leave **Launch Flickr Manager** ticked and choose **Finish**.
+4. Flickr Manager opens in your browser, and its icon appears by the clock. Click that icon to open the app again, or right-click it to **Quit**. Next time, start it from the Start menu.
+
+Prefer not to install? Download the portable ZIP ([x64](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-Windows-x64.zip) or [ARM](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-Windows-ARM64.zip)), choose **Extract All**, and double-click **Flickr Manager.exe** in the extracted folder.
 
 **macOS (Apple Silicon or Intel)**
 
-1. Download the ZIP for your Mac: [Apple Silicon](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-macOS-Apple-Silicon.zip) (M1 and newer) or [Intel](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-macOS-Intel.zip). Not sure? Apple menu → About This Mac shows *Chip* (Apple Silicon) or *Processor* (Intel).
-2. Double-click the ZIP to extract it.
-3. Double-click **Start Flickr Manager.command**. The first time, macOS says it's from an unidentified developer. Right-click the file, choose **Open**, then **Open** again. You only need to do this once.
-4. A Terminal window opens, then the app opens in your browser. Keep Terminal open while you use the app.
+1. Download the app for your Mac: [Apple Silicon](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-macOS-Apple-Silicon.zip) (M1 and newer) or [Intel](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-macOS-Intel.zip). Not sure? Apple menu → About This Mac shows *Chip* (Apple Silicon) or *Processor* (Intel).
+2. Double-click the ZIP, then drag **Flickr Manager** into your **Applications** folder.
+3. Open Flickr Manager. The first time, macOS says it can't check the app for malicious software, because it isn't from a paid-up Apple developer. Choose **Done**, then open **System Settings → Privacy & Security**, scroll down to **Security**, choose **Open Anyway** next to Flickr Manager, and confirm with your password. You only do this once.
+4. Flickr Manager opens in your browser. To open it again, open the app again. To stop it, choose **Quit** at the bottom of the sidebar.
 
-Both ZIPs include Node.js, so there's nothing else to install.
+Everything the app needs, Node.js included, comes with it.
 
 ### 2. Get your Flickr API key and secret
 
@@ -67,9 +71,9 @@ Already have a key? Find it any time under [Apps by you](https://www.flickr.com/
 
 You only ever type your Flickr password on flickr.com. If anything goes wrong, the app says what happened and offers a fix.
 
-### 4. Optional: open it like an app
+### 4. Optional: give it its own window
 
-In Chrome or Edge, use the install button in the address bar, or **Install** in the browser menu. Flickr Manager then opens in its own window with its own icon.
+In Chrome or Edge, use the install button in the address bar, or **Install** in the browser menu. Flickr Manager then opens in its own window instead of a browser tab.
 
 ## Search
 
@@ -100,29 +104,36 @@ Search looks in titles, descriptions and tags, and every word has to match. Pres
 
 Flickr Manager updates itself. When it opens, and every few hours after, it checks GitHub for a new version. If one is out and nothing is running, it installs it, keeps your settings and sign-in, and restarts in a few seconds. The previous version is kept in a `.previous-version` folder.
 
-To update by hand instead, choose the version number at the bottom of the sidebar and untick **Install updates automatically**. A button then appears when a new version is out, along with a link to download the full ZIP. Version 1.0.0 doesn't have the updater, so download 1.1.0 once by hand.
+To update by hand instead, choose the version number at the bottom of the sidebar and untick **Install updates automatically**. A button then appears when a new version is out, along with a link to the full download.
+
+The updater replaces the app itself, not the Node.js that comes with it. Downloading the newest installer now and then also brings Node.js's security fixes, and installing over the top keeps your sign-in. Version 1.0.0 doesn't have the updater, and 1.1.0 runs from a script window, so download 1.2.0 or later once by hand to get the installer and the tray icon.
 
 ## Troubleshooting
 
+- **Windows says *Windows protected your PC*.** Choose **More info**, then **Run anyway**. Windows shows this for apps from publishers who haven't bought a code-signing certificate.
+- **macOS says the app can't be opened or checked.** Open **System Settings → Privacy & Security** and choose **Open Anyway** next to Flickr Manager. The button stays there for about an hour after you try to open the app.
+- **"Flickr's hourly limit for your API key is used up".** Flickr Manager has made about 3,300 calls in the last hour, which leaves a little room under Flickr's 3,600. Wait the minutes it shows. Bulk jobs wait by themselves, and **Stop after current** works while they're waiting.
+- **Nothing happens when I open it.** It may already be running: click the Flickr Manager icon by the clock (Windows), or open the app again (Mac), and it opens in your browser. On Windows, right-click the icon and choose **Show log** to see what it's doing. On a Mac the log is in `~/Library/Logs/Flickr Manager.log`.
 - **"Flickr doesn't recognise that API key" or "rejected the API secret".** Check you copied the whole key and the secret that belongs to it from [Apps by you](https://www.flickr.com/services/apps/by/me). Open **API settings** in the sidebar to paste them again.
 - **"Flickr rejected the request time".** Your computer's clock is off. Turn on automatic date and time, then try again.
-- **The browser didn't open.** Copy the address shown in the black window or Terminal (usually `http://127.0.0.1:8765/`) into your browser.
-- **Port in use.** The app tries 8765, then 8766, then any free port, and shows the address it picked.
+- **The browser didn't open.** Go to `http://127.0.0.1:8765/` in your browser.
+- **Port in use.** The app tries 8765, then 8766, then any free port. On Windows, **Show log** on the tray icon shows the address it picked.
 - **Signed out after a restart.** Tick **Remember on this computer** when you log in. The saved sign-in only works in the browser you logged in with.
 - **Can't delete photos.** Flickr asks for a separate approval the first time you delete. Your selection is kept while you approve it.
 - **Stats say they're turned off.** View stats need Flickr Pro, and you switch them on from your Stats page on flickr.com. The library charts work without them.
 
 ## Privacy
 
-The app only listens on your own computer. Your keys, sign-in and photo details only go to Flickr, and update checks only go to GitHub. **Remember on this computer** saves your API key and sign-in encrypted for your Windows user, or in your macOS Keychain. **Log out** removes the saved sign-in, and **Forget API credentials** removes everything.
+The app only listens on your own computer. Your keys, sign-in and photo details only go to Flickr, and update checks only go to GitHub. The hourly call count is saved on your computer against a scrambled form of your key, never the key itself. **Remember on this computer** saves your API key and sign-in encrypted for your Windows user, or in your macOS Keychain. **Log out** removes the saved sign-in, and **Forget API credentials** removes everything.
 
 ## For developers
 
 You'll need Node.js 22 or newer. There are no npm dependencies.
 
-- Run it: `node flickr-server.mjs --open`
+- Run it: `node flickr-server.mjs --open`, or double-click `Start Flickr Manager.cmd` / `Start Flickr Manager.command`.
 - Test it: `node --test test/*.test.mjs`. The tests use a stand-in for Flickr and GitHub, so they need no account or network.
-- Release it: set the version in `version.json`, then push a matching tag such as `v1.1.0`. GitHub Actions runs the tests, then builds ZIPs for Windows and macOS with Node.js bundled. It also builds the app-only ZIP and `SHA256SUMS.txt` the updater installs from.
+- Release it: set the version in `version.json`, then push a matching tag such as `v1.3.0`. GitHub Actions runs the tests and builds everything with Node.js bundled. Windows gets the installers and portable ZIPs (`packaging/windows`: a small tray app in C#, and an Inno Setup script). macOS gets `Flickr Manager.app` (`packaging/mac`). It also builds the app-only ZIP and `SHA256SUMS.txt` that the updater installs from. Each build is installed, started, opened a second time and quit on real Windows and Mac machines before it's published. Pull requests that touch the packaging run the same checks without publishing.
+- Change the icon: edit `icon.svg`, then run `python3 packaging/make-icons.py`.
 
 Montserrat is © The Montserrat Project Authors, bundled under the SIL Open Font License (see `montserrat-OFL.txt`).
 

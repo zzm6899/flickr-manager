@@ -76,7 +76,9 @@ function photoFromFlickr(photo, fallback) {
 }
 
 const isMac = /Mac/.test(navigator.platform || navigator.userAgent);
-const launcher = () => '<strong>Start Flickr Manager' + ((state.platform ? state.platform === 'mac' : isMac) ? '.command' : '.cmd') + '</strong>';
+const launcher = () => state.launcher === 'windows-app' ? '<strong>Flickr Manager</strong> from the Start menu' :
+  state.launcher === 'mac-app' ? '<strong>Flickr Manager</strong> from Applications' :
+  '<strong>Start Flickr Manager' + ((state.platform ? state.platform === 'mac' : isMac) ? '.command' : '.cmd') + '</strong>';
 const storeName = () => state.rememberIn === 'Keychain' ? 'your macOS Keychain' : 'Windows';
 const currentAlbum = () => state.albums.find(album => album.id === state.albumId);
 const photoLink = photo => photo.owner ? 'https://www.flickr.com/photos/' + encodeURIComponent(photo.owner) + '/' + encodeURIComponent(photo.id) : '';
@@ -553,6 +555,34 @@ async function runWork(label, total, run, destination) {
   return report;
 }
 
+const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
+const waitText = ms => ms >= 90000 ? Math.ceil(ms / 60000) + ' min' : Math.ceil(ms / 1000) + ' s';
+
+// Flickr asks each API key to stay under 3,600 calls an hour. Before each batch, check there's room.
+// Waiting here instead of inside the server keeps the progress honest and lets Stop work while paused.
+async function flickrRoom(report, calls) {
+  let paused = false;
+  for (;;) {
+    if (state.stop) return false;
+    let room;
+    try { room = await api('/api/usage?need=' + Math.max(1, Math.ceil(calls))); }
+    catch { return true; } // the server enforces the limit itself as well
+    if (!room.resumeIn) {
+      if (paused) workProgress(report.label + ' · carrying on', processedCount(report), report.total);
+      return true;
+    }
+    paused = true;
+    workProgress(report.label + ' · paused to stay under Flickr’s hourly limit · carries on in about ' + waitText(room.resumeIn),
+      processedCount(report), report.total);
+    const until = Date.now() + Math.min(room.resumeIn, 15000);
+    while (Date.now() < until && !state.stop) await pause(250);
+  }
+}
+
+// Roughly how many Flickr calls one bulk edit takes (Flickr has no call that edits many photos).
+const editCalls = edit => ('title' in edit || 'description' in edit ? 1 : 0) + ('taken' in edit ? 1 : 0) +
+  (edit.addTags?.length ? 1 : 0) + (edit.removeTags?.length ? 2 : 0) || 1;
+
 function addResult(report, data, length) {
   const done = Number(data.done) || 0;
   const errors = data.errors || [];
@@ -566,6 +596,7 @@ async function batches(report, action, ids, extra = {}) {
   for (let index = 0; index < ids.length && !state.stop; index += 25) {
     const photoIds = ids.slice(index, index + 25);
     workProgress(report.label + ' · batch ' + count(Math.floor(index / 25) + 1), report.done + report.failed, report.total);
+    if (!await flickrRoom(report, photoIds.length * (action === 'move' ? 2 : 1))) break;
     try {
       const result = await api('/api/organize', {action, photoIds, ...extra});
       addResult(report, result, photoIds.length);
@@ -736,6 +767,7 @@ async function editBatches(report, edits) {
   for (let index = 0; index < edits.length && !state.stop; index += 25) {
     const batch = edits.slice(index, index + 25);
     workProgress(report.label + ' · ' + count(Math.min(index + batch.length, edits.length)) + ' of ' + count(edits.length), report.done + report.failed, report.total);
+    if (!await flickrRoom(report, batch.reduce((sum, edit) => sum + editCalls(edit), 0))) break;
     try {
       addResult(report, await api('/api/bulk-edit', {edits:batch}), batch.length);
     } catch (error) {
@@ -1400,6 +1432,7 @@ async function runTagWork(label, action, jobs) {
       for (let index = 0; index < job.photoIds.length && !state.stop; index += 25) {
         const photoIds = job.photoIds.slice(index, index + 25);
         workProgress(label + ' · “' + tagName(job.from) + '”', processedCount(report), total);
+        if (!await flickrRoom(report, photoIds.length * 3)) return;
         try {
           addResult(report, await api('/api/tags', {action, from:job.from, to:job.to, photoIds}), photoIds.length);
         } catch (error) {
@@ -1983,6 +2016,7 @@ async function uploadQueue(files, report, settings) {
     }
     while (nextIndex < files.length) {
       if (state.stop) break;
+      if (!await flickrRoom(report, albumId || newAlbum ? 2 : 1)) break;
       const file = files[nextIndex++];
       const path = uploadPath(file);
       const processed = processedCount(report);
@@ -2548,7 +2582,7 @@ async function installAndRestart(update) {
     } catch {}
   }
   $('cancelDialog').disabled = $('closeDialog').disabled = false;
-  $('dialogBody').innerHTML = '<p>The update is installed. Close the Flickr Manager window that’s running in the background and open ' + launcher() + ' again to finish.</p>';
+  $('dialogBody').innerHTML = '<p>The update is installed. ' + (['windows-app', 'mac-app'].includes(state.launcher) ? 'Choose Quit at the bottom of the sidebar' : 'Close the Flickr Manager window that’s running in the background') + ' and open ' + launcher() + ' again to finish.</p>';
 }
 
 async function maybeAutoUpdate() {
@@ -2594,6 +2628,37 @@ function updatesDialog() {
   };
 }
 
+function startAgainHint() {
+  if (state.launcher === 'windows-app') return 'Open it again from the Start menu.';
+  if (state.launcher === 'mac-app') return 'Open it again from Applications.';
+  return 'Open it again with Start Flickr Manager.';
+}
+
+// Covers the app rather than replacing it, so nothing still running trips over missing parts.
+function showStopped() {
+  state.stopped = true;
+  document.title = 'Flickr Manager stopped';
+  for (const element of document.body.children) element.inert = true;
+  const screen = document.createElement('main');
+  screen.className = 'stopped';
+  screen.innerHTML = `<div class="stopped-card"><img src="icon.svg" alt="">
+    <h1>Flickr Manager has stopped</h1>
+    <p>You can close this tab. ${esc(startAgainHint())}</p></div>`;
+  document.body.append(screen);
+}
+
+$('quitApp').onclick = () => {
+  if (modal.open) return;
+  const working = state.busy || state.uploadRunning;
+  dialog('Quit Flickr Manager', `<p>${working ? '<strong>Work is still running.</strong> Quitting now stops it part-way, so some photos may not be updated. ' : ''}
+    Flickr Manager stops running on this computer. ${esc(startAgainHint())}</p>`, 'Quit', async () => {
+    await api('/api/quit', {});
+    modal.close();
+    setTimeout(showStopped);
+  });
+  if (working) $('submitDialog').classList.add('danger-fill');
+};
+
 $('versionButton').onclick = $('updatePill').onclick = () => {
   updatesDialog();
   if (!state.update) checkForUpdate(true).then(() => { if (modal.open && $('dialogTitle').textContent === 'Flickr Manager updates') updatesDialog(); }, () => {
@@ -2632,9 +2697,11 @@ if (location.protocol !== 'file:') {
     state.canDelete = Boolean(status.canDelete);
     state.statusLoaded = true;
     state.version = status.version || '';
+    state.launcher = status.launcher || '';
+    $('quitApp').hidden = !status.app;
     $('versionButton').textContent = state.version ? 'Version ' + state.version : 'Check for updates';
     checkForUpdate().then(maybeAutoUpdate);
-    setInterval(() => checkForUpdate().then(maybeAutoUpdate), 3 * 60 * 60 * 1000);
+    setInterval(() => { if (!state.stopped) checkForUpdate().then(maybeAutoUpdate); }, 3 * 60 * 60 * 1000);
     let updatedTo = '';
     try { updatedTo = sessionStorage.getItem('flickrManager.updatedTo') || ''; sessionStorage.removeItem('flickrManager.updatedTo'); } catch {}
     if (updatedTo) showNotice('Updated to Flickr Manager ' + updatedTo + '.', 'success');

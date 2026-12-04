@@ -30,7 +30,8 @@ export async function startServer({ dir = tempDir(), platform = '', env = {}, po
     cwd: appDir,
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME, PORT: String(port),
-      MOCK_STATE_FILE: join(dir, 'flickr.json'),
+      MOCK_STATE_FILE: join(dir, 'flickr.json'), FLICKR_MANAGER_DATA: join(dir, 'data'),
+      FLICKR_RETRY_DELAYS: '50,100,150',
       FAKE_WINDOWS_ROOT: join(dir, 'windows'), FAKE_STORE_FILE: join(dir, 'credentials.dat'),
       ...env,
     },

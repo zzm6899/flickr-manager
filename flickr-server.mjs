@@ -1,9 +1,10 @@
 import http from 'node:http';
 import { execFile, spawn } from 'node:child_process';
 import { readFile, writeFile, rename, copyFile, mkdir, stat, chmod, rm } from 'node:fs/promises';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -44,6 +45,15 @@ const uploadLimit = 100 * 1024 * 1024;
 const deviceCookieAge = 365 * 24 * 60 * 60;
 
 const log = message => console.log(`[${new Date().toLocaleTimeString()}] ${message}`);
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
+
+// How the app was started: the Windows tray app and the Mac app set this; the scripts don't.
+const launcher = ['windows-app', 'mac-app'].includes(process.env.FLICKR_MANAGER_LAUNCHER) ? process.env.FLICKR_MANAGER_LAUNCHER : 'script';
+// Small state files (the Flickr call counter) live here. Credentials have their own store.
+const dataDir = process.env.FLICKR_MANAGER_DATA ||
+  (isWindows && process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'Flickr Manager') :
+    isMac ? join(homedir(), 'Library', 'Application Support', 'Flickr Manager') :
+      join(process.env.XDG_STATE_HOME || join(homedir(), '.local', 'state'), 'flickr-manager'));
 
 const appDir = fileURLToPath(new URL('.', import.meta.url));
 const appVersion = (() => {
@@ -225,11 +235,93 @@ async function reach(url, options) {
   } catch (error) {
     const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
     throw Object.assign(fail(timedOut ? 'Flickr took too long to respond. Try again.' :
-      'Couldn’t reach Flickr. Check your internet connection and try again.', 502), { network: true });
+      'Couldn’t reach Flickr. Check your internet connection and try again.', 502), { network: true, timedOut });
+  }
+}
+
+// Flickr asks each API key to stay under 3,600 calls an hour, counting everyone who uses the key,
+// and has switched off keys that went over. Every call to Flickr takes a turn from this counter
+// first. It counts per key in one-minute buckets, is saved so a restart doesn't reset it, and stops
+// short of 3,600 to leave room for anything else using the same key.
+const hourlyLimit = Math.max(1, Math.floor(Number(process.env.FLICKR_HOURLY_LIMIT)) || 3300);
+const usageFile = join(dataDir, 'flickr-usage.json');
+const usage = (() => {
+  try {
+    const saved = JSON.parse(readFileSync(usageFile, 'utf8'));
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+  } catch { return {}; }
+})();
+let usageDirty = false;
+let usageTimer = null;
+let limitLogged = 0;
+const keyId = app => createHash('sha256').update(app.key).digest('hex').slice(0, 16);
+const minuteNow = () => Math.floor(Date.now() / 60000);
+
+function usageFor(app) {
+  const now = minuteNow();
+  const buckets = usage[keyId(app)] ||= {};
+  // A bucket only drops off once every call in it is more than an hour old.
+  for (const minute of Object.keys(buckets)) {
+    if (!(Number(minute) > now - 61) || !(Number(buckets[minute]) > 0)) delete buckets[minute];
+  }
+  const used = Object.values(buckets).reduce((sum, calls) => sum + calls, 0);
+  return { buckets, used, remaining: Math.max(0, hourlyLimit - used) };
+}
+
+// Milliseconds until `need` more calls fit under the limit.
+function usageWait(app, need = 1) {
+  const { buckets, used } = usageFor(app);
+  let over = used + Math.min(need, hourlyLimit) - hourlyLimit;
+  if (over <= 0) return 0;
+  for (const minute of Object.keys(buckets).map(Number).sort((a, b) => a - b)) {
+    over -= buckets[minute];
+    if (over <= 0) return Math.max(1000, (minute + 61) * 60000 - Date.now());
+  }
+  return 61 * 60000;
+}
+
+function saveUsage() {
+  if (!usageDirty) return;
+  usageDirty = false;
+  try {
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(usageFile, JSON.stringify(usage));
+  } catch {}
+}
+process.on('exit', saveUsage);
+// Ctrl+C, closing the window, or the system stopping the app: save the counter on the way out.
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => process.exit(0));
+
+// Bulk work checks for room before each batch (see /api/usage) and waits there, where it shows
+// and can be stopped. Here a call only waits briefly; past that it's turned away straight away.
+const limitMaxWait = 30000;
+
+async function takeCall(app) {
+  for (;;) {
+    const wait = usageWait(app);
+    if (!wait) break;
+    const minutes = Math.max(1, Math.ceil(wait / 60000));
+    if (Date.now() - limitLogged > 5 * 60000) {
+      limitLogged = Date.now();
+      log(`Flickr’s hourly limit for this API key is used up. Calls can go again in about ${minutes} min.`);
+    }
+    if (wait > limitMaxWait) {
+      throw fail(`Flickr’s hourly limit for your API key is used up, so this wasn’t sent. Try again in about ${minutes} min.`, 429);
+    }
+    await sleep(wait);
+  }
+  const { buckets } = usageFor(app);
+  const minute = minuteNow();
+  buckets[minute] = (buckets[minute] || 0) + 1;
+  usageDirty = true;
+  if (!usageTimer) {
+    usageTimer = setTimeout(() => { usageTimer = null; saveUsage(); }, 5000);
+    usageTimer.unref?.();
   }
 }
 
 async function oauth(path, args, app, token) {
+  await takeCall(app);
   const url = `${oauthBase}/${path}`;
   const params = oauthParams('GET', url, args, app, token);
   const response = await reach(`${url}?${params}`, requestTimeout(30));
@@ -244,20 +336,56 @@ async function oauth(path, args, app, token) {
   return data;
 }
 
+// Waits before retrying a call that failed for a reason that usually clears up on its own.
+const retryDelays = (process.env.FLICKR_RETRY_DELAYS || '1000,4000,10000').split(',').map(Number);
+const busyStatus = new Set([429, 502, 503, 504]);
+// 105: service currently unavailable. 106: write operation failed (Flickr calls it temporary).
+const busyCodes = new Set([105, 106]);
+const retryAfter = response => Math.min(60, Number(response.headers.get('retry-after')) || 0) * 1000;
+
+async function withRetries(label, attempt) {
+  for (let tries = 0; ; tries++) {
+    try {
+      return await attempt(tries);
+    } catch (error) {
+      if (!error.retry || tries >= retryDelays.length) throw error;
+      const wait = Math.max(error.retryAfter || 0, retryDelays[tries]);
+      log(`${label}: ${error.message} Trying again in ${Math.round(wait / 1000)} s.`);
+      await sleep(wait);
+    }
+  }
+}
+
 async function flickr(method, args, session) {
-  const params = oauthParams('POST', restUrl, { method, api_key: session.app.key, format: 'json', nojsoncallback: '1', ...args }, session.app, session);
-  const response = await reach(restUrl, { ...requestTimeout(30), method: 'POST', body: params });
-  if (!response.ok) throw fail(`Flickr returned HTTP ${response.status}.`, 502);
-  let data;
-  try {
-    data = await response.json();
-  } catch {
-    throw fail('Flickr returned an unreadable response.', 502);
-  }
-  if (data.stat !== 'ok') {
-    throw Object.assign(fail(data.message || 'Flickr rejected the request.', 502), { flickrCode: Number(data.code) });
-  }
-  return data;
+  // Reads can always be retried. A write that timed out might have gone through, so only writes
+  // that clearly never reached Flickr, or that Flickr turned away as busy, are sent again.
+  const reading = /\.(get|check)/i.test(method);
+  return withRetries(method, async () => {
+    await takeCall(session.app);
+    const params = oauthParams('POST', restUrl, { method, api_key: session.app.key, format: 'json', nojsoncallback: '1', ...args }, session.app, session);
+    let response;
+    try {
+      response = await reach(restUrl, { ...requestTimeout(30), method: 'POST', body: params });
+    } catch (error) {
+      throw Object.assign(error, { retry: reading || !error.timedOut });
+    }
+    if (!response.ok) {
+      throw Object.assign(fail(`Flickr returned HTTP ${response.status}.`, 502), {
+        retry: busyStatus.has(response.status) || (reading && response.status >= 500), retryAfter: retryAfter(response),
+      });
+    }
+    let data;
+    try {
+      data = await response.json();
+    } catch {
+      throw Object.assign(fail('Flickr returned an unreadable response.', 502), { retry: reading });
+    }
+    if (data.stat !== 'ok') {
+      const code = Number(data.code);
+      throw Object.assign(fail(data.message || 'Flickr rejected the request.', 502), { flickrCode: code, retry: busyCodes.has(code) });
+    }
+    return data;
+  });
 }
 
 async function pages(method, args, session, root, item) {
@@ -737,25 +865,40 @@ async function uploadPhoto(req, session) {
   if (submitted.has('description')) args.description = textField(submitted.get('description'), 'Description', 10000);
   if (submitted.has('tags')) args.tags = textField(submitted.get('tags'), 'Tags', 15000);
   if (submitted.get('privacy')) Object.assign(args, flags(submitted.get('privacy')));
-  const form = new FormData();
-  for (const [name, value] of oauthParams('POST', uploadUrl, args, session.app, session)) form.set(name, value);
-  form.set('photo', file, file.name);
-  let response, xml;
-  try {
-    response = await reach(uploadUrl, { ...requestTimeout(600), method: 'POST', body: form });
-    xml = await response.text();
-  } catch {
-    throw fail('Flickr did not confirm the upload. Check your library before uploading this file again.', 502);
-  }
-  const id = xml.match(/<photoid(?:\s[^>]*)?>(\d+)<\/photoid>/)?.[1];
-  const error = xml.match(/<err\b[^>]*>/)?.[0] || '';
-  if (!response.ok || !id || error) {
-    const code = error.match(/\bcode="(\d+)"/)?.[1];
-    if (args.dedup_check && response.ok && code === '9') return { duplicate: true };
-    const rejectedFile = response.ok && ['4', '5', '8'].includes(code);
-    throw fail(error.match(/\bmsg="([^"]*)"/)?.[1] || `Flickr could not confirm the upload (HTTP ${response.status}).`, rejectedFile ? 422 : 502);
-  }
-  return { id };
+  const asked = Boolean(args.dedup_check);
+  // A retry always asks Flickr to check for duplicates: if the first try landed after all,
+  // Flickr says so instead of storing the photo twice.
+  return withRetries(`Upload of ${file.name}`, async tries => {
+    const retrying = tries > 0;
+    if (retrying) args.dedup_check = '1';
+    await takeCall(session.app);
+    const form = new FormData();
+    for (const [name, value] of oauthParams('POST', uploadUrl, args, session.app, session)) form.set(name, value);
+    form.set('photo', file, file.name);
+    let response, xml;
+    try {
+      response = await reach(uploadUrl, { ...requestTimeout(600), method: 'POST', body: form });
+      xml = await response.text();
+    } catch {
+      throw Object.assign(fail('Flickr did not confirm the upload. Check your library before uploading this file again.', 502), { retry: true });
+    }
+    const id = xml.match(/<photoid(?:\s[^>]*)?>(\d+)<\/photoid>/)?.[1];
+    const error = xml.match(/<err\b[^>]*>/)?.[0] || '';
+    if (!response.ok || !id || error) {
+      const code = error.match(/\bcode="(\d+)"/)?.[1];
+      if (response.ok && code === '9') {
+        const existing = xml.match(/<duplicate_photo_id>(\d+)<\/duplicate_photo_id>/)?.[1] || error.match(/\bduplicate_photo_id="(\d+)"/)?.[1];
+        // On a retry the "duplicate" is almost always the first try, so treat it as uploaded.
+        if (retrying && existing) return { id: existing, recovered: true };
+        if (asked || retrying) return { duplicate: true, ...(existing ? { existing } : {}), ...(retrying ? { recovered: true } : {}) };
+      }
+      const rejectedFile = response.ok && ['4', '5', '8'].includes(code);
+      throw Object.assign(fail(error.match(/\bmsg="([^"]*)"/)?.[1] || `Flickr could not confirm the upload (HTTP ${response.status}).`, rejectedFile ? 422 : 502), {
+        retry: busyStatus.has(response.status) || busyCodes.has(Number(code)), retryAfter: retryAfter(response),
+      });
+    }
+    return { id };
+  });
 }
 
 // Updates come from this repository's GitHub releases. A release carries a small app-only ZIP
@@ -765,6 +908,9 @@ const updateAsset = 'Flickr-Manager-app-only.zip';
 const appFiles = new Set(['index.html', 'app.js', 'bulk-edit.js', 'style.css', 'flickr-server.mjs', 'manifest.webmanifest',
   'icon.svg', 'icon-192.png', 'icon-512.png', 'README.txt', 'README.md', 'version.json', 'flickr-credentials.ps1',
   'start-flickr.ps1', 'Start Flickr Manager.cmd', 'Start Flickr Manager.command', 'montserrat.woff2', 'montserrat-ext.woff2', 'montserrat-OFL.txt']);
+// Launch scripts and readmes are only refreshed where they already exist, so the installed
+// Windows app and the Mac app (which start differently) don't collect stray script files.
+const optionalFiles = new Set(['start-flickr.ps1', 'Start Flickr Manager.cmd', 'Start Flickr Manager.command', 'README.txt', 'README.md']);
 const restartCode = 75;
 let updateCache = null;
 let installing = false;
@@ -791,8 +937,13 @@ async function github(url, limit) {
   return body;
 }
 
-const platformAsset = () => process.platform === 'darwin' ? `Flickr-Manager-macOS-${process.arch === 'arm64' ? 'Apple-Silicon' : 'Intel'}.zip` :
-  process.platform === 'win32' ? `Flickr-Manager-Windows-${process.arch === 'arm64' ? 'ARM64' : 'x64'}.zip` : '';
+const platformAssets = () => {
+  if (process.platform === 'darwin') return [`Flickr-Manager-macOS-${process.arch === 'arm64' ? 'Apple-Silicon' : 'Intel'}.zip`];
+  if (process.platform !== 'win32') return [];
+  const arch = process.arch === 'arm64' ? 'ARM64' : 'x64';
+  const setup = `Flickr-Manager-Setup-Windows-${arch}.exe`, zip = `Flickr-Manager-Windows-${arch}.zip`;
+  return launcher === 'windows-app' ? [setup, zip] : [zip, setup];
+};
 const sourceCheckout = () => existsSync(join(appDir, '.git'));
 
 async function latestRelease(force) {
@@ -811,7 +962,7 @@ async function updateStatus(force) {
   const release = await latestRelease(force) || { tag_name: appVersion, assets: [] };
   const latest = String(release.tag_name || '').replace(/^v/i, '');
   const assets = asArray(release.assets);
-  const download = assets.find(asset => asset.name === platformAsset()) || null;
+  const download = platformAssets().map(name => assets.find(asset => asset.name === name)).find(Boolean) || null;
   const installable = assets.some(asset => asset.name === updateAsset) && assets.some(asset => asset.name === 'SHA256SUMS.txt');
   return {
     current: appVersion, latest, newer: newerVersion(latest, appVersion),
@@ -877,7 +1028,7 @@ async function installUpdate() {
     const incoming = new Map();
     for (const [name, data] of readZip(zip)) {
       const file = name.replace(/^[^/]+\//, '');
-      if (appFiles.has(file)) incoming.set(file, data);
+      if (appFiles.has(file) && (!optionalFiles.has(file) || existsSync(join(appDir, file)))) incoming.set(file, data);
     }
     if (!incoming.has('flickr-server.mjs') || !incoming.has('app.js') || !incoming.has('version.json')) {
       throw fail('The update download is missing app files, so nothing was changed.', 502);
@@ -1000,6 +1151,8 @@ async function handle(req, res) {
       }
     }
     return reply(res, 200, {
+      app: 'flickr-manager',
+      launcher,
       configured: Boolean(credentials),
       canRemember,
       rememberIn: canRemember ? storeName : '',
@@ -1108,6 +1261,19 @@ async function handle(req, res) {
       return authRedirect(res, { auth_error: error.message, auth_kind: error.authKind || 'retry' }, [cookie('flickr_pending', '', 0)]);
     }
   }
+  if (method === 'GET' && path === '/api/usage') {
+    const need = Math.max(1, Math.min(hourlyLimit, Math.floor(Number(url.searchParams.get('need'))) || 1));
+    const counted = credentials ? usageFor(credentials) : { used: 0, remaining: hourlyLimit };
+    return reply(res, 200, { used: counted.used, remaining: counted.remaining, limit: hourlyLimit, resumeIn: credentials ? usageWait(credentials, need) : 0 });
+  }
+  if (method === 'POST' && path === '/api/quit') {
+    await json(req);
+    log('Flickr Manager stopped from the app.');
+    reply(res, 200, { ok: true });
+    setTimeout(() => server.close(() => process.exit(0)), 200).unref?.();
+    setTimeout(() => process.exit(0), 3000);
+    return;
+  }
   if (method === 'GET' && path === '/api/update') return reply(res, 200, await updateStatus(url.searchParams.get('force') === '1'));
   if (method === 'POST' && path === '/api/update') {
     await json(req);
@@ -1178,8 +1344,38 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.on('error', error => {
+function openBrowser(url) {
+  if (process.env.FLICKR_MANAGER_NO_OPEN === '1') return;
+  const env = { ...process.env };
+  delete env.FLICKR_KEY;
+  delete env.FLICKR_SECRET;
+  const [command, args] = isWindows ? ['rundll32.exe', ['url.dll,FileProtocolHandler', url]] :
+    isMac ? ['/usr/bin/open', [url]] : ['xdg-open', [url]];
+  const browser = spawn(command, args, { env, stdio: 'ignore', detached: true, windowsHide: true });
+  browser.on('error', () => console.log(`Open ${url} in your browser.`));
+  browser.unref();
+}
+
+// True when the port already has Flickr Manager on it (any version), rather than some other program.
+async function runningHere(port) {
+  try {
+    const response = await fetch(`http://${address}:${port}/api/status`, { signal: AbortSignal.timeout(2000), redirect: 'error' });
+    const body = await response.json();
+    return body?.app === 'flickr-manager' || (typeof body?.version === 'string' && 'bulkEdit' in body);
+  } catch {
+    return false;
+  }
+}
+
+server.on('error', async error => {
   const port = ports[attempt];
+  // Starting it a second time just brings up the copy that's already running.
+  if (error.code === 'EADDRINUSE' && port && await runningHere(port)) {
+    const url = `http://${address}:${port}/`;
+    console.log(`Flickr Manager is already running at ${url}`);
+    if (process.argv.includes('--open')) openBrowser(url);
+    return;
+  }
   if (['EADDRINUSE', 'EACCES'].includes(error.code) && attempt + 1 < ports.length) {
     console.log(`Port ${port} is unavailable. Trying another local port.`);
     server.listen(ports[++attempt], address);
@@ -1195,16 +1391,7 @@ server.once('listening', () => {
   host = `${address}:${server.address().port}`;
   origin = `http://${host}`;
   console.log(`Flickr Manager ${appVersion}: ${origin}/`);
-  if (process.argv.includes('--open')) {
-    const env = { ...process.env };
-    delete env.FLICKR_KEY;
-    delete env.FLICKR_SECRET;
-    const [command, args] = isWindows ? ['rundll32.exe', ['url.dll,FileProtocolHandler', `${origin}/`]] :
-      isMac ? ['/usr/bin/open', [`${origin}/`]] : ['xdg-open', [`${origin}/`]];
-    const browser = spawn(command, args, { env, stdio: 'ignore', detached: true, windowsHide: true });
-    browser.on('error', () => console.log(`Open ${origin}/ in your browser.`));
-    browser.unref();
-  }
-  console.log('Keep this window open while you use Flickr Manager. Close it or press Ctrl+C to stop.');
+  if (process.argv.includes('--open')) openBrowser(`${origin}/`);
+  if (launcher === 'script') console.log('Keep this window open while you use Flickr Manager. Close it or press Ctrl+C to stop.');
 });
 server.listen(ports[attempt], address);
