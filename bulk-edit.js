@@ -466,8 +466,20 @@
     return [...endings].map(([ending, count]) => ({ending, count})).sort((a, b) => b.count - a.count);
   }
 
+  // Find and replace examples shown in Rename. A click fills in the fields; the tests check each gives its result.
+  const findExamples = [
+    {label: 'Change a code', from: 'ZMO_001', to: 'EVT_001', find: 'ZMO', replace: 'EVT'},
+    {label: 'Remove .jpg', from: 'BLP_047.jpg', to: 'BLP_047', find: '\\.(jpe?g|png|heic|tiff?|dng|raw)$', replace: '', regex: true},
+    {label: 'Dashes to underscores', from: 'ZMO-001', to: 'ZMO_001', find: '-', replace: '_'},
+    {label: 'Spaces to underscores', from: 'Day 1 Stage', to: 'Day_1_Stage', find: ' ', replace: '_'},
+    {label: 'Add _ before the number', from: 'ZMO001', to: 'ZMO_001', find: '^([A-Za-z]+)(\\d+)', replace: '$1_$2', regex: true},
+    {label: 'Take the _ out', from: 'ZMO_001', to: 'ZMO001', find: '^([A-Za-z]+)_(\\d+)', replace: '$1$2', regex: true},
+    {label: 'Remove a prefix', from: 'IMG_4402.jpg', to: '4402.jpg', find: '^IMG_', replace: '', regex: true},
+    {label: 'Remove -Edit and (2)', from: 'ZMO_003-Edit (2).jpg', to: 'ZMO_003.jpg', find: '(-Edit| \\(\\d+\\))+(?=\\.\\w+$|$)', replace: '', regex: true},
+  ];
+
   root.FlickrBulk = {
-    parseSearch, matchesSearch, titleStyle, titleStyles, fileEndings,
+    parseSearch, matchesSearch, titleStyle, titleStyles, fileEndings, findExamples,
     parseTaken, formatTaken, planDates, dateProblem, duplicateIds, dateFromName,
     naturalCompare, lastNumber, suggestPattern, sortPhotos, fillTokens, planRename, planDescriptions, nameKey, sameNameIds,
     parseTagInput, buildEdits, titleLimit, descriptionLimit, oneEditApart, similarTagGroups, attention,

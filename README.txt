@@ -55,7 +55,8 @@ Things to try
   ZMO-002 into zmo_001, zmo_002, and Start at picks the first number.
   Keep existing numbers keeps each photo's own number. Add text puts text
   at the start or end (BLP047.jpg becomes EVENT26_BLP047_d1.jpg). Find and
-  replace changes part of every title. The preview warns when a new title
+  replace changes part of every title, marks the matches in the preview and
+  has examples you can click, like ZMO001 to ZMO_001. The preview warns when a new title
   is already used by another photo.
 - Descriptions & tags adds, replaces or rewrites descriptions on every
   selected photo, copies one photo's description to the rest, and adds or

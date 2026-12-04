@@ -10,7 +10,7 @@ I built Flickr Manager so I could type part of a photo title in a large album an
 
 ## What you can do
 
-- **Rename in bulk.** Number photos in order from any starting number (ZMO-001, ZMO-002 → zmo_001, zmo_002, or start at 100), keep each photo's existing number (ZMO003-Edit stays 003), add text to the start or end (BLP047.jpg → EVENT26_BLP047_d1.jpg), or find and replace. `{name}` is the title without .jpg and `{date}` the date taken. You see every new title before anything changes, with a warning when a new title is already used by another photo.
+- **Rename in bulk.** Number photos in order from any starting number (ZMO-001, ZMO-002 → zmo_001, zmo_002, or start at 100), keep each photo's existing number (ZMO003-Edit stays 003), add text to the start or end (BLP047.jpg → EVENT26_BLP047_d1.jpg), or find and replace, which marks every match in the preview, says how many titles have it and has worked examples to click (ZMO001 → ZMO_001, remove .jpg, remove -Edit). `{name}` is the title without .jpg and `{date}` the date taken. You see every new title before anything changes, with a warning when a new title is already used by another photo.
 - **Rewrite descriptions in bulk.** Add text to the start or end, replace, clear, find and replace, or copy one photo's description and tags to the rest. `{title}`, `{date}` and `{n}` fill in for each photo. **Edit one by one** gives you a row per photo when each needs its own words.
 - **Tags.** Tags show as chips you can remove with one click. Type a tag and press Enter or a comma to add it, and a tag with spaces stays one tag. Suggestions come from tags that usually go with the photo, the album you're in and your most used tags. Add and remove tags across a selection the same way. The Tags page shows every tag with its count, spots look-alike spellings like redsea and readsea, and renames, merges or removes a tag on all its photos.
 - **Dates.** Move dates taken by a set amount when the camera clock was wrong, set one date for a batch, read the date from titles like IMG_20231104_103000 or PXL_…, or use the upload date.
@@ -105,7 +105,7 @@ Search looks in titles, descriptions and tags, and every word has to match. Pres
 | Ctrl-click (⌘-click) a photo | add or remove it without opening it |
 | Ctrl+A (⌘A) | select every photo that matches |
 | Esc | clear the selection |
-| `/` | jump to search |
+| `/` | jump to search (the **?** in the search box lists every search, and clicking one runs it) |
 | ← → | previous or next page |
 
 ## Updating

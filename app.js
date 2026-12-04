@@ -1090,10 +1090,27 @@ const previewPane = `<section class="bulk-preview" aria-labelledby="previewHeadi
   <div class="preview-scroll" id="previewRows"></div>
 </section>`;
 
-const findFields = prefix => `<label>Find<input name="${prefix}find" autocomplete="off" spellcheck="false"></label>
-  <label>Replace with<input name="${prefix}replace" autocomplete="off" spellcheck="false"></label>
+const findFields = prefix => `<label>Find<input name="${prefix}find" autocomplete="off" spellcheck="false" placeholder="Text to look for, e.g. ZMO or .jpg"></label>
+  <label>Replace with<input name="${prefix}replace" autocomplete="off" spellcheck="false" placeholder="Leave empty to delete what's found"></label>
   <div class="row"><label class="remember"><input type="checkbox" name="${prefix}matchCase"> Match case</label>
   <label class="remember"><input type="checkbox" name="${prefix}regex"> Regular expression</label></div>`;
+
+const findExamples = Bulk.findExamples;
+
+// Shows a title with what Find matches marked, so it's clear what will be replaced.
+function markMatches(text, find, regex, matchCase) {
+  if (!find) return esc(text);
+  let expression;
+  try { expression = new RegExp(regex ? find : find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), matchCase ? 'g' : 'gi'); }
+  catch { return esc(text); }
+  let marked = '', last = 0;
+  for (const match of text.matchAll(expression)) {
+    if (!match[0]) continue;
+    marked += esc(text.slice(last, match.index)) + '<mark>' + esc(match[0]) + '</mark>';
+    last = match.index + match[0].length;
+  }
+  return marked + esc(text.slice(last));
+}
 
 function renamePhotos(startMode = 'pattern') {
   if (!bulkReady()) return;
@@ -1133,13 +1150,17 @@ function renamePhotos(startMode = 'pattern') {
         <small>{date} and {name} work here too. Text a title already starts or ends with isn’t added twice.</small>
       </fieldset>
       <fieldset class="bulk-fields" id="renameReplace" hidden disabled>
-        <div class="presets" role="group" aria-label="Quick fixes">
-          <button type="button" class="chip" data-preset="dash">- → _</button>
-          <button type="button" class="chip" data-preset="space">space → _</button>
-          <button type="button" class="chip" data-preset="ext">Remove .jpg</button>
-        </div>
+        <p class="field-help">Looks for the Find text in every selected title and puts the Replace with text in its place. Matches are marked in the preview.</p>
         ${findFields('')}
         <p class="find-count" id="findCount" role="status" hidden></p>
+        <p class="field-help" id="regexHelp" hidden>In a regular expression, <code>^</code> is the start of the title, <code>$</code> the end, <code>\\d+</code> any number and <code>[A-Za-z]+</code> any letters. Brackets keep a part, and <code>$1</code>, <code>$2</code> put it back in Replace with.</p>
+        <details class="examples" open>
+          <summary>Examples: click one to try it</summary>
+          <ul class="example-list">${findExamples.map((example, index) => `<li><button type="button" data-example="${index}">
+            <span class="example-label">${esc(example.label)}</span>${example.regex ? '<span class="example-kind">Regular expression</span>' : ''}
+            <span class="example-result">${esc(example.from)} <span aria-hidden="true">→</span><span class="sr-only">becomes</span> ${esc(example.to)}</span>
+          </button></li>`).join('')}</ul>
+        </details>
       </fieldset>
       <label>Letter case<select name="caseMode"><option value="keep">Keep as typed</option><option value="lower">lowercase</option><option value="upper">UPPERCASE</option></select></label>
       <label class="remember"><input type="checkbox" name="onlyChanged"> Only list titles that change</label>
@@ -1175,22 +1196,26 @@ function renamePhotos(startMode = 'pattern') {
     if (clashes.length) plan.warnings.push(count(clashes.length) + (clashes.length === 1 ? ' new title is' : ' new titles are') + ' already used by other photos in your library.');
     showPlan(plan, n => 'Rename ' + count(n) + (n === 1 ? ' photo' : ' photos'));
     $('findCount').hidden = mode !== 'replace' || plan.found == null;
+    $('regexHelp').hidden = mode !== 'replace' || !form.elements.regex.checked;
     $('findCount').textContent = plan.found ? 'Found in ' + count(plan.found) + ' of ' + count(photos.length) + (photos.length === 1 ? ' title.' : ' titles.')
       : 'Not in any of the ' + count(photos.length) + (photos.length === 1 ? ' title.' : ' titles.');
     const listed = form.elements.onlyChanged.checked ? {...plan, rows: plan.rows.filter(row => row.changed || row.error)} : plan;
-    $('previewRows').innerHTML = !listed.rows.length && plan.rows.length ? '<p class="preview-more">No titles change.</p>' : previewTable(listed, row => `<td class="old">${esc(row.from) || '<em>Untitled</em>'}</td>
+    const marking = mode === 'replace' && form.elements.find.value;
+    const fromCell = row => !row.from ? '<em>Untitled</em>' : marking ? markMatches(row.from, form.elements.find.value, form.elements.regex.checked, form.elements.matchCase.checked) : esc(row.from);
+    $('previewRows').innerHTML = !listed.rows.length && plan.rows.length ? '<p class="preview-more">No titles change.</p>' : previewTable(listed, row => `<td class="old">${fromCell(row)}</td>
       <td class="arrow" aria-hidden="true">→</td><td class="new">${row.error ? `<span class="row-error">${esc(row.error)}</span>` : esc(row.to)}${row.clash ? '<small class="row-note">Another photo already has this name</small>' : ''}</td>`);
   };
   form.oninput = form.onchange = update;
   $('renameReplace').onclick = event => {
-    const preset = event.target.closest('[data-preset]')?.dataset.preset;
-    if (!preset) return;
-    const values = {dash:['-', '_'], space:[' ', '_'], ext:['\\.(jpe?g|png|heic|tiff?|dng|raw)$', '']}[preset];
-    form.elements.find.value = values[0];
-    form.elements.replace.value = values[1];
-    form.elements.regex.checked = preset === 'ext';
-    if (preset === 'dash') form.elements.caseMode.value = 'lower';
+    const button = event.target.closest('[data-example]');
+    if (!button) return;
+    const example = findExamples[Number(button.dataset.example)];
+    form.elements.find.value = example.find;
+    form.elements.replace.value = example.replace;
+    form.elements.regex.checked = Boolean(example.regex);
+    form.elements.matchCase.checked = false;
     update();
+    form.elements.find.focus();
   };
   update();
   const first = startMode === 'affix' ? form.elements.prefix : startMode === 'replace' ? form.elements.find : form.elements.pattern;
@@ -2698,25 +2723,35 @@ $('selectMode').onclick = () => {
   $('selectMode').textContent = state.selectMode ? 'Select mode: on' : 'Select mode';
   render();
 };
+// Search tips. Every example is a button that runs that search, so it can be tried straight away.
+const searchExamples = [
+  [['sunset bondi'], 'both words, anywhere'],
+  [['"opening night"'], 'an exact phrase'],
+  [['-blurry'], 'leave out photos with a word'],
+  [['tag:cosplay'], 'photos with that tag'],
+  [['title:zmo', 'desc:stage'], 'only look in the title or description'],
+  [['zmo-010..zmo-050'], 'numbered titles in a range (zmo-010..050 works too)'],
+  [['taken:2026-11'], 'taken in a year, month or day'],
+  [['after:2026-11-04', 'before:2026'], 'taken on or after, or before, a date'],
+  [['starts:ZMO_', 'ends:_d1'], 'titles that start or end with this'],
+  [['ext:jpeg', 'ext:none', '-ext:jpg'], 'titles ending in .jpeg, with no file ending, or leaving out .jpg'],
+  [['like:ZMO_001'], 'titles named the same way with any number: ZMO_002 and ZMO_150, but not ZMO001'],
+  [['like:ZMO001 OR like:ZMO_001'], 'photos that match either side'],
+];
 $('searchHelp').onclick = event => {
   event.preventDefault();
-  dialog('Search tips', `<p>Search looks in titles, descriptions and tags. Every word has to match.</p>
-    <table class="tips-table"><tbody>
-      <tr><td><code>sunset bondi</code></td><td>both words, anywhere</td></tr>
-      <tr><td><code>"opening night"</code></td><td>an exact phrase</td></tr>
-      <tr><td><code>-blurry</code></td><td>leave out photos with a word</td></tr>
-      <tr><td><code>tag:cosplay</code></td><td>photos with that tag</td></tr>
-      <tr><td><code>title:zmo</code> · <code>desc:stage</code></td><td>only look in the title or description</td></tr>
-      <tr><td><code>zmo-010..zmo-050</code></td><td>numbered titles in a range (<code>zmo-010..050</code> works too)</td></tr>
-      <tr><td><code>taken:2026-11</code></td><td>taken in a year, month or day</td></tr>
-      <tr><td><code>after:2026-11-04</code> · <code>before:2026</code></td><td>taken on or after, or before, a date</td></tr>
-      <tr><td><code>starts:ZMO_</code> · <code>ends:_d1</code></td><td>titles that start or end with this</td></tr>
-      <tr><td><code>ext:jpeg</code> · <code>ext:none</code></td><td>titles ending in .jpeg, or with no file ending. <code>-ext:jpg</code> leaves out .jpg</td></tr>
-      <tr><td><code>like:ZMO_001</code></td><td>titles named the same way with any number: ZMO_002 and ZMO_150, but not ZMO001</td></tr>
-      <tr><td><code>like:ZMO001 OR like:ZMO_001</code></td><td>photos that match either side</td></tr>
-    </tbody></table>
-    <p>Stats lists how your titles are named and which file endings they have. Click one to see those photos.</p>
-    <p>Your selection stays when you search again, so you can pick photos from several searches.</p>`);
+  dialog('Search tips', `<p>Search looks in titles, descriptions and tags, and every word has to match. Click an example to try it.</p>
+    <table class="tips-table"><tbody>${searchExamples.map(([queries, meaning]) => `<tr><td>${queries.map(query =>
+      `<button type="button" class="try-search" data-try="${esc(query)}"><code>${esc(query)}</code></button>`).join(' ')}</td><td>${esc(meaning)}</td></tr>`).join('')}</tbody></table>
+    <p>Mix them: <button type="button" class="try-search" data-try="starts:BLP -ext:jpg"><code>starts:BLP -ext:jpg</code></button> finds BLP titles without .jpg. Your selection stays when you search again, so you can pick photos from several searches.</p>
+    <p>Stats lists how your titles are named and which file endings they have. Click one to see those photos.</p>`);
+  for (const example of $('dialogBody').querySelectorAll('[data-try]')) example.onclick = () => {
+    modal.close();
+    $('query').value = example.dataset.try;
+    state.page = 0; state.anchor = ''; state.showSelected = false;
+    render();
+    $('query').focus();
+  };
 };
 $('newAlbum').onclick = $('createSelected').onclick = () => editAlbum();
 $('editAlbum').onclick = () => editAlbum(currentAlbum());

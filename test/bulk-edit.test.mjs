@@ -302,3 +302,12 @@ test('find and replace says how many titles the find text is in', () => {
   assert.equal(planRename(photos, { mode: 'replace', find: 'ABC', replace: 'X' }).found, 0);
   assert.equal(planRename(photos, { pattern: 'p_{n}' }).found, null);
 });
+
+test('every find and replace example gives the result it shows', () => {
+  const { findExamples, planRename } = globalThis.FlickrBulk;
+  assert.ok(findExamples.length >= 6);
+  for (const example of findExamples) {
+    const plan = planRename([{ id: '1', title: example.from }], { mode: 'replace', find: example.find, replace: example.replace, regex: Boolean(example.regex) });
+    assert.equal(plan.rows[0].to, example.to, example.label);
+  }
+});
