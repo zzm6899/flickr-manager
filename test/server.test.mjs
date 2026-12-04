@@ -57,6 +57,32 @@ test('the library includes descriptions and dates taken for bulk edits', async (
   assert.match(first.datetaken, /^2026-11-20/);
 });
 
+test('the library brings licences, locations, faves and album views for the Stats page', async () => {
+  const library = await (await server.request('/api/library')).json();
+  assert.deepEqual(library.licenses, { 0: 'All Rights Reserved', 4: 'Attribution License' });
+  const first = library.photos.find(photo => photo.id === '5000');
+  assert.equal(first.license, '0');
+  assert.equal(Number(first.latitude), -33.89);
+  assert.ok('count_faves' in first && 'count_comments' in first);
+  assert.equal(library.albums[0].count_views, 321);
+  const lookups = () => server.flickr().calls.filter(method => method === 'flickr.photos.licenses.getInfo').length;
+  const before = lookups();
+  assert.ok(before <= 1);
+  await server.request('/api/library');
+  assert.equal(lookups(), before, 'licence names are fetched once per run');
+});
+
+test('sets an album cover from one of its photos', async () => {
+  const albumId = server.flickr().albums[0].id;
+  const response = await server.request('/api/albums', { body: { action: 'cover', albumId, photoId: '5003' } });
+  assert.equal(response.status, 200);
+  assert.equal(server.flickr().albums[0].primary, '5003');
+  const album = await (await server.request('/api/album?id=' + albumId)).json();
+  assert.equal(album.photo.find(photo => photo.isprimary === '1').id, '5003');
+  const outside = await server.request('/api/albums', { body: { action: 'cover', albumId, photoId: '5007' } });
+  assert.notEqual(outside.status, 200, 'a photo from outside the album can’t be its cover');
+});
+
 test('bulk edit renames photos and adds descriptions and tags', async () => {
   const response = await server.request('/api/bulk-edit', { body: { edits: [
     { id: '5000', title: 'zmo_001' },

@@ -28,6 +28,7 @@ function initialState() {
     id: String(5000 + i), title, description: i === 0 ? 'Opening ceremony' : '', tags: tags[i],
     ispublic: i % 3 ? 1 : 0, isfriend: 0, isfamily: 0, dateupload: 1795600000 + i * 3600,
     datetaken: `2026-11-${String(20 - i).padStart(2, '0')} 10:00:00`, views: (i * 37 + 5) % 200,
+    license: i < 5 ? 0 : 4, faves: (i * 5) % 7, comments: i % 3, latitude: i < 3 ? -33.89 : 0, longitude: i < 3 ? 151.27 : 0,
   }));
   // A photo Flickr has no date for, and a second upload of an existing photo.
   photos.push({ ...photos[7], id: '5008', title: 'Mystery shot', tags: [], datetaken: '2026-11-25 09:00:00', datetakenunknown: 1, dateupload: 1795700000 });
@@ -68,6 +69,8 @@ function photoListItem(photo) {
     ispublic: photo.ispublic, isfriend: photo.isfriend, isfamily: photo.isfamily,
     dateupload: String(photo.dateupload), datetaken: photo.datetaken, datetakenunknown: String(photo.datetakenunknown || 0), media: 'photo',
     description: { _content: photo.description }, tags: photo.tags.map(clean).join(' '), views: String(photo.views ?? 0),
+    license: String(photo.license ?? 0), count_faves: String(photo.faves ?? 0), count_comments: String(photo.comments ?? 0),
+    latitude: photo.latitude ?? 0, longitude: photo.longitude ?? 0, accuracy: photo.latitude ? 16 : 0,
     url_m: thumb(photo.title.slice(0, 12), Number(photo.id)), url_l: thumb(photo.title.slice(0, 12), Number(photo.id)),
   };
 }
@@ -103,7 +106,7 @@ function rest(params) {
   if (method === 'flickr.photosets.getList') {
     return json(paged('photosets', 'photoset', db.albums.map(album => ({
       id: album.id, title: { _content: album.title }, description: { _content: album.description },
-      photos: album.photos.length, primary: album.photos[0],
+      photos: album.photos.length, primary: album.primary || album.photos[0], count_views: 321,
     }))));
   }
   // MOCK_NO_STATS stands in for an account without Flickr Pro stats.
@@ -136,6 +139,17 @@ function rest(params) {
     save();
     return json({ stat: 'ok' });
   }
+  if (method === 'flickr.photosets.setPrimaryPhoto') {
+    const album = db.albums.find(item => item.id === params.get('photoset_id'));
+    if (!album) return failure(1, 'Photoset not found');
+    if (!album.photos.includes(params.get('photo_id'))) return failure(2, 'Photo not in set');
+    album.primary = params.get('photo_id');
+    save();
+    return json({ stat: 'ok' });
+  }
+  if (method === 'flickr.photos.licenses.getInfo') {
+    return json({ licenses: { license: [{ id: 0, name: 'All Rights Reserved', url: '' }, { id: 4, name: 'Attribution License', url: 'https://creativecommons.org/licenses/by/2.0/' }] }, stat: 'ok' });
+  }
   if (method === 'flickr.photosets.removePhoto') {
     if (!album()?.photos.includes(params.get('photo_id'))) return failure(3, 'Photo not in set');
     album().photos = album().photos.filter(id => id !== params.get('photo_id'));
@@ -164,7 +178,7 @@ function rest(params) {
     const album = db.albums.find(item => item.id === params.get('photoset_id'));
     if (!album) return failure(1, 'Photoset not found');
     const list = album.photos.map(id => db.photos.find(item => item.id === id)).filter(Boolean)
-      .map((item, index) => ({ ...photoListItem(item), isprimary: index === 0 ? '1' : '0' }));
+      .map((item, index) => ({ ...photoListItem(item), isprimary: (album.primary ? item.id === album.primary : index === 0) ? '1' : '0' }));
     return json({ photoset: { id: album.id, page: 1, pages: 1, total: list.length, photo: list }, stat: 'ok' });
   }
   const target = photo();

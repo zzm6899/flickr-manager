@@ -147,7 +147,11 @@ test('flags suspicious dates and duplicate uploads', () => {
   assert.equal(dateProblem({ taken: '2026-11-20 10:00:00', uploaded: Date.UTC(2026, 10, 1) / 1000 }, now), 'Taken after it was uploaded');
   assert.equal(dateProblem({ taken: '2026-11-01 10:00:00', takenUnknown: true }, now), 'No date taken');
   assert.equal(dateProblem({ taken: '2026-11-01 10:00:00', uploaded: Date.UTC(2026, 10, 2) / 1000 }, now), '');
-  assert.equal(attention.dateIssue({ taken: '' }), true);
+  // A missing date is its own check, separate from dates that look wrong.
+  assert.equal(attention.noDate({ taken: '' }), true);
+  assert.equal(attention.dateIssue({ taken: '' }), false);
+  assert.equal(attention.noDate({ taken: '1970-01-01 00:00:12' }), false);
+  assert.equal(attention.dateIssue({ taken: '1970-01-01 00:00:12' }), true);
   const ids = duplicateIds([
     { id: '1', title: 'Sunset', taken: '2026-11-01 18:00:00' }, { id: '2', title: 'sunset ', taken: '2026-11-01 18:00:00' },
     { id: '3', title: 'Sunset', taken: '2026-11-02 18:00:00' }, { id: '4', title: '', taken: '2026-11-01 18:00:00' },
@@ -182,4 +186,84 @@ test('search understands words, phrases, fields, exclusions, dates and number ra
   assert.deepEqual(find('ZMO-005..050'), ['2', '3'], 'range ignores - vs _ and case');
   assert.deepEqual(find('-zmo-001..zmo-010'), ['3', '4', '5']);
   assert.deepEqual(find('10:30'), ['5'], 'unknown prefixes are plain words');
+});
+
+test('finds dates in camera and phone filenames', () => {
+  const { dateFromName } = globalThis.FlickrBulk;
+  const cases = {
+    'IMG_20231104_103000.jpg': '2023-11-04 10:30:00', 'PXL_20231104_103000123.jpg': '2023-11-04 10:30:00',
+    '2023-11-04 10.30.00.jpg': '2023-11-04 10:30:00', 'Screenshot 2023-11-04 at 10.30.00': '2023-11-04 10:30:00',
+    'IMG-20231104-WA0001.jpg': '2023-11-04 00:00:00', '20231104_103000': '2023-11-04 10:30:00',
+    'DSC_1234.JPG': '', 'ZMO-001': '', '20231332': '', 'IMG_2023110': '', 'Photo 2019-02-30': '', 'Order 120231104': '',
+  };
+  for (const [name, expected] of Object.entries(cases)) assert.equal(dateFromName(name), expected, name);
+});
+
+test('dates can come from the title or the upload time', () => {
+  const { planDates } = globalThis.FlickrBulk;
+  const photos = [
+    { id: '1', title: 'IMG_20231104_103000.jpg', taken: '2026-11-20 10:00:00', takenUnknown: true, uploaded: 1795600000 },
+    { id: '2', title: 'Sunset', taken: '2026-11-20 10:00:00', takenUnknown: true, uploaded: 1795600000 },
+  ];
+  const named = planDates(photos, { mode: 'filename' }, Date.UTC(2026, 11, 4));
+  assert.deepEqual(named.rows.map(row => [row.to, row.error, row.changed]), [['2023-11-04 10:30:00', '', true], ['', 'No date in the title', false]]);
+  const uploaded = planDates(photos, { mode: 'uploaded' }, Date.UTC(2026, 11, 4));
+  const local = new Date(1795600000 * 1000);
+  const expected = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, '0')}-${String(local.getDate()).padStart(2, '0')} ` +
+    `${String(local.getHours()).padStart(2, '0')}:${String(local.getMinutes()).padStart(2, '0')}:${String(local.getSeconds()).padStart(2, '0')}`;
+  assert.deepEqual(uploaded.rows.map(row => [row.to, row.changed]), [[expected, true], [expected, true]]);
+  // Neither mode uses the date picker, so neither asks for a date.
+  assert.ok(!named.warnings.includes('Choose a date and time.'));
+  assert.ok(!uploaded.warnings.includes('Choose a date and time.'));
+  assert.ok(planDates(photos, { mode: 'set' }).warnings.includes('Choose a date and time.'));
+});
+
+
+test('keeps the frame number when titles have copy or edit endings', () => {
+  const { planRename, suggestPattern, matchesSearch, parseSearch } = globalThis.FlickrBulk;
+  const titles = ['ZMO001', 'ZMO002 (2)', 'ZMO003-2', 'ZMO004_HDR', 'ZMO005.jpg', 'ZMO006-Edit-2.jpg', 'ZMO007-Enhanced-NR', 'ZMO-09'];
+  const photos = titles.map((title, index) => ({ id: String(index), title }));
+  const plan = planRename(photos, { pattern: 'zmo_{n}', numbering: 'keep', digits: 3, order: 'shown' });
+  assert.deepEqual(plan.rows.map(row => row.to), ['zmo_001', 'zmo_002', 'zmo_003', 'zmo_004', 'zmo_005', 'zmo_006', 'zmo_007', 'zmo_009']);
+  assert.deepEqual(plan.warnings, []);
+  assert.deepEqual(suggestPattern(['ZMO001-Edit', 'ZMO002 (2)', 'ZMO003']), { pattern: 'ZMO{n}', digits: 3 });
+  // An edit and its original land on the same name, and the preview says so.
+  const pair = planRename([{ id: 'a', title: 'ZMO001' }, { id: 'b', title: 'ZMO001-Edit' }], { pattern: 'zmo_{n}', numbering: 'keep', digits: 3 });
+  assert.match(pair.warnings[0], /share a title/);
+  // Range searches read the same number, so ZMO003-2 is inside zmo001..zmo005 and not mistaken for 2.
+  assert.ok(matchesSearch({ title: 'ZMO003-2', tags: [] }, parseSearch('zmo001..zmo005')));
+  assert.ok(!matchesSearch({ title: 'ZMO010-2', tags: [] }, parseSearch('zmo001..zmo005')));
+});
+
+test('adds text to the start and end, keeping the file ending last', () => {
+  const { planRename } = globalThis.FlickrBulk;
+  const photos = [
+    { id: '1', title: 'BLP047.jpg', taken: '2026-11-20 10:00:00' },
+    { id: '2', title: 'SMASH26_BKA001_d1.jpg', taken: '2026-11-20 11:00:00' },
+    { id: '3', title: 'Sunset', taken: '2026-11-21 18:00:00' },
+  ];
+  const plan = planRename(photos, { mode: 'affix', prefix: 'SMASH26_', suffix: '_d1', keepExtension: true, order: 'shown' });
+  assert.deepEqual(plan.rows.map(row => [row.to, row.changed]), [['SMASH26_BLP047_d1.jpg', true], ['SMASH26_BKA001_d1.jpg', false], ['SMASH26_Sunset_d1', true]]);
+  const dated = planRename(photos.slice(0, 1), { mode: 'affix', prefix: '{date} ', keepExtension: false });
+  assert.equal(dated.rows[0].to, '2026-11-20 BLP047.jpg');
+  assert.deepEqual(planRename(photos, { mode: 'affix', prefix: '', suffix: '' }).warnings, ['Enter text to add to the start or the end.']);
+});
+
+test('{name} drops the file ending and {date} needs a real date', () => {
+  const { planRename, suggestPattern } = globalThis.FlickrBulk;
+  const photos = [
+    { id: '1', title: 'IMG_4402.jpg', taken: '2026-11-20 10:00:00' },
+    { id: '2', title: 'Mystery.jpg', taken: '2026-11-25 09:00:00', takenUnknown: true },
+  ];
+  const plan = planRename(photos, { pattern: '{date}_{name}_edited', order: 'shown' });
+  assert.deepEqual(plan.rows.map(row => row.error || row.to), ['2026-11-20_IMG_4402_edited', 'No date taken to fill in {date}.']);
+  assert.deepEqual(suggestPattern(['BLP047.jpg', 'BKA001.jpg']), { pattern: 'photo_{n}', digits: 3 });
+});
+
+test('finds photos that share a name, whatever the case or file ending', () => {
+  const { sameNameIds, planRename } = globalThis.FlickrBulk;
+  const photos = [{ id: '1', title: 'BKA001.jpg' }, { id: '2', title: 'bka001' }, { id: '3', title: 'BKA002.jpg' }, { id: '4', title: '' }, { id: '5', rawTitle: '', title: 'Untitled photo' }];
+  assert.deepEqual([...sameNameIds(photos)].sort(), ['1', '2']);
+  const plan = planRename([{ id: 'a', title: 'x' }, { id: 'b', title: 'y' }], { mode: 'replace', find: '^.*$', replace: 'BKA001', regex: true });
+  assert.match(plan.warnings.join(' '), /share a title/);
 });
