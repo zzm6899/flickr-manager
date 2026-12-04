@@ -99,11 +99,61 @@ const showNotice = (message, kind = 'info') => {
 };
 const showError = message => showNotice(message, 'error');
 
+// Albums whose names share a start, like "Show 26 | Stage" and "Show 26 | Crew", sit together under that
+// start, which folds away. Each album shows its cover. Sort order and folded groups are remembered.
+const albumSortKey = 'flickrManager.albumSort';
+const albumGroupsKey = 'flickrManager.albumGroupsClosed';
+const remembered = (key, fallback) => { try { return localStorage.getItem(key) ?? fallback; } catch { return fallback; } };
+const remember = (key, value) => { try { localStorage.setItem(key, value); } catch {} };
+const closedGroups = () => { try { return new Set(JSON.parse(remembered(albumGroupsKey, '[]'))); } catch { return new Set(); } };
+const albumParts = title => {
+  const match = /^(.+?)\s*(?:\||·|–|—|:|\s-\s)\s*(.+)$/.exec(title);
+  return match ? [match[1].trim(), match[2].trim()] : ['', title];
+};
+function sortAlbums(albums, sort) {
+  const size = album => Number(album.photos) || 0;
+  if (sort === 'az') return [...albums].sort((a, b) => Bulk.naturalCompare(a.title, b.title));
+  if (sort === 'size') return [...albums].sort((a, b) => size(b) - size(a));
+  if (sort === 'new') return [...albums].sort((a, b) => (Number(b.date_create) || 0) - (Number(a.date_create) || 0));
+  return albums;
+}
+function albumButton(album, name) {
+  const cover = state.library.get(String(album.primary ?? ''))?.thumb;
+  return `<button class="nav album-link" data-album="${esc(album.id)}" title="${esc(album.title)}" ${album.id === state.albumId ? 'aria-current="page"' : ''}>
+    <span class="album-label">${cover ? `<img class="album-thumb" src="${esc(cover)}" alt="" loading="lazy">` : '<i class="album-thumb"></i>'}<span class="album-name">${esc(name)}</span></span>
+    <span>${count(Number(album.photos) || 0)}</span></button>`;
+}
+
 function drawAlbums() {
   const query = $('albumSearch').value.trim().toLowerCase();
-  const entries = state.albums.filter(album => album.title.toLowerCase().includes(query));
-  $('albumNav').innerHTML = entries.map(album => `<button class="nav" data-album="${esc(album.id)}" ${album.id === state.albumId ? 'aria-current="page"' : ''}><span><span aria-hidden="true">▱</span> ${esc(album.title)}</span><span>${esc(album.photos ?? '')}</span></button>`).join('') ||
-    '<p class="side-empty">' + (query ? 'No matching albums.' : 'No albums yet.') + '</p>';
+  const sort = remembered(albumSortKey, 'flickr');
+  $('albumSort').value = sort;
+  const entries = sortAlbums(state.albums.filter(album => album.title.toLowerCase().includes(query)), sort);
+  // A start counts as a group once two or more albums share it, whatever the search shows.
+  const shared = new Map();
+  for (const album of state.albums) {
+    const key = albumParts(album.title)[0].toLowerCase();
+    if (key) shared.set(key, (shared.get(key) || 0) + 1);
+  }
+  const blocks = [], groups = new Map();
+  for (const album of entries) {
+    const [start, rest] = albumParts(album.title);
+    const key = start.toLowerCase();
+    if (!key || shared.get(key) < 2) { blocks.push({album}); continue; }
+    if (!groups.has(key)) { groups.set(key, {key, name: start, albums: []}); blocks.push(groups.get(key)); }
+    groups.get(key).albums.push([album, rest]);
+  }
+  const closed = closedGroups();
+  $('albumNav').innerHTML = blocks.map(block => {
+    if (block.album) return albumButton(block.album, block.album.title);
+    const open = Boolean(query) || !closed.has(block.key) || block.albums.some(([album]) => album.id === state.albumId);
+    const photos = block.albums.reduce((sum, [album]) => sum + (Number(album.photos) || 0), 0);
+    return `<div class="album-group">
+      <button type="button" class="nav album-group-head" data-album-group="${esc(block.key)}" aria-expanded="${open}" title="${esc(block.name)}: ${count(block.albums.length)} albums, ${count(photos)} photos">
+        <span class="album-label"><i class="chevron" aria-hidden="true"></i><span class="album-name">${esc(block.name)}</span></span><span>${count(photos)}</span></button>
+      <div class="album-group-items"${open ? '' : ' hidden'}>${block.albums.map(([album, rest]) => albumButton(album, rest)).join('')}</div>
+    </div>`;
+  }).join('') || '<p class="side-empty">' + (query ? 'No matching albums.' : 'No albums yet.') + '</p>';
   $('allCount').textContent = count(state.library.size);
   $('unfiledCount').textContent = count(state.unfiled.size);
   $('tagCount').textContent = count(new Set([...state.library.values()].flatMap(photo => photo.tags || [])).size);
@@ -441,6 +491,7 @@ let submitAction;
 const modal = $('dialog');
 function dialog(title, body, label = '', submit, wide = false) {
   $('dialogTitle').textContent = title;
+  previewShown = previewStep;
   $('dialogForm').oninput = $('dialogForm').onchange = null;
   $('submitDialog').classList.remove('danger-fill');
   modal.classList.remove('each');
@@ -675,6 +726,45 @@ function workProgress(message, value, total) {
   $('workMessage').textContent = message;
   $('workProgress').max = Math.max(total, 1);
   $('workProgress').value = value;
+  drawWorkClock();
+}
+
+// Time left for bulk work, from the pace so far. Waits for Flickr's hourly limit are left out of the pace
+// until one happens; after that the whole run counts, since more waits are likely.
+const workClock = {start: 0, paused: 0, pausedAt: 0, timer: 0, running: false};
+function startWorkClock() {
+  Object.assign(workClock, {start: performance.now(), paused: 0, pausedAt: 0, running: true});
+  clearInterval(workClock.timer);
+  workClock.timer = setInterval(drawWorkClock, 1000);
+  drawWorkClock();
+}
+function pauseWorkClock(paused) {
+  if (paused && !workClock.pausedAt) workClock.pausedAt = performance.now();
+  if (!paused && workClock.pausedAt) { workClock.paused += performance.now() - workClock.pausedAt; workClock.pausedAt = 0; }
+}
+function stopWorkClock() {
+  pauseWorkClock(false);
+  clearInterval(workClock.timer);
+  workClock.running = false;
+  const took = (performance.now() - workClock.start) / 1000;
+  $('workTiming').textContent = 'Took ' + duration(took) + '.';
+}
+function drawWorkClock() {
+  const line = $('workTiming');
+  if (!workClock.running) return;
+  line.hidden = !$('uploadStats').hidden;
+  if (line.hidden) return;
+  const done = $('workProgress').value, total = $('workProgress').max;
+  const now = performance.now();
+  const elapsed = (now - workClock.start) / 1000;
+  const waited = workClock.paused + (workClock.pausedAt ? now - workClock.pausedAt : 0);
+  const pace = workClock.paused ? elapsed : elapsed - waited / 1000;
+  const parts = [count(done) + ' of ' + count(total) + ' done'];
+  if (workClock.pausedAt) parts.push('waiting for Flickr’s hourly limit');
+  else if (done >= 3 && pace >= 2 && done < total) parts.push('about ' + duration((total - done) * pace / done) + ' left');
+  else if (done < total) parts.push('working out the time left…');
+  parts.push(duration(elapsed) + ' so far');
+  line.textContent = parts.join(' · ');
 }
 
 async function runWork(label, total, run, destination) {
@@ -686,8 +776,10 @@ async function runWork(label, total, run, destination) {
   $('stopWork').disabled = false;
   $('stopWork').textContent = 'Stop after current';
   $('workStatus').hidden = false;
+  $('closeWork').hidden = true;
   $('uploadStats').hidden = true;
   const report = receipt(label, total);
+  startWorkClock();
   workProgress(label + '…', 0, total);
   render();
   try {
@@ -706,7 +798,9 @@ async function runWork(label, total, run, destination) {
       try { await refreshLibrary(destination?.()); }
       catch (error) { report.issues.push('Library refresh failed. ' + error.message); }
     }
+    stopWorkClock();
     workProgress(label + ' · ' + summary(report) + (report.issues.length ? ' · See activity for details' : ''), accounted, total);
+    $('closeWork').hidden = false;
     state.busy = false;
     render();
     showNotice(summary(report), report.failed || report.unknown || report.skipped ? 'error' : 'success');
@@ -722,15 +816,16 @@ const waitText = ms => ms >= 90000 ? Math.ceil(ms / 60000) + ' min' : Math.ceil(
 async function flickrRoom(report, calls) {
   let paused = false;
   for (;;) {
-    if (state.stop) return false;
+    if (state.stop) { pauseWorkClock(false); return false; }
     let room;
     try { room = await api('/api/usage?need=' + Math.max(1, Math.ceil(calls))); }
     catch { return true; } // the server enforces the limit itself as well
     if (!room.resumeIn) {
-      if (paused) workProgress(report.label + ' · carrying on', processedCount(report), report.total);
+      if (paused) { pauseWorkClock(false); workProgress(report.label + ' · carrying on', processedCount(report), report.total); }
       return true;
     }
     paused = true;
+    pauseWorkClock(true);
     workProgress(report.label + ' · paused to stay under Flickr’s hourly limit · carries on in about ' + waitText(room.resumeIn),
       processedCount(report), report.total);
     const until = Date.now() + Math.min(room.resumeIn, 15000);
@@ -946,7 +1041,9 @@ function changeVisibility() {
 }
 
 const Bulk = window.FlickrBulk;
-const previewLimit = 300;
+// Previews list 300 rows at first; Show more adds 300 at a time and Show all lists every row.
+const previewStep = 300;
+let previewShown = previewStep;
 
 // Selected photos in the order they appear in the grid, with any off-screen selections after them.
 function selectedPhotos() {
@@ -1067,10 +1164,29 @@ async function editBatches(report, edits) {
   }
 }
 
+document.addEventListener('click', event => {
+  const more = event.target.closest('[data-preview-more]');
+  if (!more) return;
+  previewShown = more.dataset.previewMore === 'all' ? Infinity : previewShown + previewStep;
+  $('dialogForm').dispatchEvent(new Event('input', {bubbles: true}));
+});
+
+// Sets the preview rows only when they change. Leaving a field fires a change event with the same values,
+// and redrawing then would swap out the button being clicked or the field being tabbed to.
+function showRows(html) {
+  const box = $('previewRows');
+  if (box.drawnRows === html) return;
+  box.drawnRows = html;
+  box.innerHTML = html;
+}
+
 function previewTable(plan, columns) {
-  const rows = plan.rows.slice(0, previewLimit).map(row => `<tr class="${row.error ? 'is-error' : row.changed ? '' : 'is-same'}">
+  const shown = Math.min(plan.rows.length, previewShown);
+  const rows = plan.rows.slice(0, shown).map(row => `<tr class="${row.error ? 'is-error' : row.changed ? '' : 'is-same'}">
     <td class="num">${row.position}</td>${columns(row)}</tr>`).join('');
-  const more = plan.rows.length > previewLimit ? `<p class="preview-more">…and ${count(plan.rows.length - previewLimit)} more.</p>` : '';
+  const left = plan.rows.length - shown;
+  const more = left > 0 ? `<p class="preview-more">Showing ${count(shown)} of ${count(plan.rows.length)}.
+    <button type="button" class="link-button" data-preview-more="step">Show ${count(Math.min(previewStep, left))} more</button>${left > previewStep ? ` · <button type="button" class="link-button" data-preview-more="all">Show all ${count(plan.rows.length)}</button>` : ''}</p>` : '';
   return rows ? `<table class="preview-table"><tbody>${rows}</tbody></table>${more}` : '<p class="preview-more">Nothing selected.</p>';
 }
 
@@ -1202,8 +1318,8 @@ function renamePhotos(startMode = 'pattern') {
     const listed = form.elements.onlyChanged.checked ? {...plan, rows: plan.rows.filter(row => row.changed || row.error)} : plan;
     const marking = mode === 'replace' && form.elements.find.value;
     const fromCell = row => !row.from ? '<em>Untitled</em>' : marking ? markMatches(row.from, form.elements.find.value, form.elements.regex.checked, form.elements.matchCase.checked) : esc(row.from);
-    $('previewRows').innerHTML = !listed.rows.length && plan.rows.length ? '<p class="preview-more">No titles change.</p>' : previewTable(listed, row => `<td class="old">${fromCell(row)}</td>
-      <td class="arrow" aria-hidden="true">→</td><td class="new">${row.error ? `<span class="row-error">${esc(row.error)}</span>` : esc(row.to)}${row.clash ? '<small class="row-note">Another photo already has this name</small>' : ''}</td>`);
+    showRows(!listed.rows.length && plan.rows.length ? '<p class="preview-more">No titles change.</p>' : previewTable(listed, row => `<td class="old">${fromCell(row)}</td>
+      <td class="arrow" aria-hidden="true">→</td><td class="new">${row.error ? `<span class="row-error">${esc(row.error)}</span>` : esc(row.to)}${row.clash ? '<small class="row-note">Another photo already has this name</small>' : ''}</td>`));
   };
   form.oninput = form.onchange = update;
   $('renameReplace').onclick = event => {
@@ -1320,13 +1436,13 @@ function editDetails() {
     catch (error) { result = {plan:{rows:[], warnings:[error.message], changed:0, errors:0}}; }
     const {plan} = result;
     showPlan(plan, n => 'Update ' + count(n) + (n === 1 ? ' photo' : ' photos'));
-    $('previewRows').innerHTML = previewTable(plan, row => `<td class="desc-cell"><strong>${esc(row.title) || '<em>Untitled</em>'}</strong>
+    showRows(previewTable(plan, row => `<td class="desc-cell"><strong>${esc(row.title) || '<em>Untitled</em>'}</strong>
       ${row.error ? `<span class="row-error">${esc(row.error)}</span>` :
         row.descChanged ? `<span class="desc-new">${esc(row.to) || '<em>No description</em>'}</span>` +
           (row.from ? `<span class="desc-old">Was: ${esc(row.from)}</span>` : '') :
         `<span class="desc-same">${esc(row.from) || '<em>No description</em>'}</span>`}
       ${row.adds?.length ? `<span class="tag-add">+ ${esc(row.adds.join(', '))}</span>` : ''}
-      ${row.drops?.length ? `<span class="tag-drop">− ${esc(row.drops.join(', '))}</span>` : ''}</td>`);
+      ${row.drops?.length ? `<span class="tag-drop">− ${esc(row.drops.join(', '))}</span>` : ''}</td>`));
   };
   const tagFields = [...form.querySelectorAll('[data-tag-field]')];
   wireTagEditor(tagFields[0], {related: () => suggestedTags(photos)});
@@ -1983,8 +2099,8 @@ function editDates(startMode = 'shift') {
     $('dateUploaded').hidden = mode !== 'uploaded';
     const plan = planFromForm(new FormData(form));
     showPlan(plan, n => 'Change ' + count(n) + (n === 1 ? ' date' : ' dates'));
-    $('previewRows').innerHTML = previewTable(plan, row => `<td class="old"><strong class="row-title">${esc(row.title) || '<em>Untitled</em>'}</strong>${esc(takenLabel(row.from))}</td>
-      <td class="arrow" aria-hidden="true">→</td><td class="new">${row.error ? `<span class="row-error">${esc(row.error)}</span>` : esc(takenLabel(row.to))}</td>`);
+    showRows(previewTable(plan, row => `<td class="old"><strong class="row-title">${esc(row.title) || '<em>Untitled</em>'}</strong>${esc(takenLabel(row.from))}</td>
+      <td class="arrow" aria-hidden="true">→</td><td class="new">${row.error ? `<span class="row-error">${esc(row.error)}</span>` : esc(takenLabel(row.to))}</td>`));
   };
   form.oninput = form.onchange = update;
   update();
@@ -2365,7 +2481,7 @@ function uploadMeter(files, report) {
       if (!finished && !state.stop && remaining) {
         const currentETA = currentBytes / rate - (now - currentStart) / 1000;
         const nextETA = (remaining - currentBytes) / rate;
-        parts.push(currentBytes && currentETA <= 0 ? 'ETA recalculating' : 'ETA ~' + duration(Math.max(0, currentETA) + nextETA));
+        parts.push(currentBytes && currentETA <= 0 ? 'working out the time left…' : 'about ' + duration(Math.max(0, currentETA) + nextETA) + ' left');
       }
     } else if (!finished) parts.push('Measuring upload speed…');
     parts.push('Elapsed ' + duration(elapsed));
@@ -2864,11 +2980,23 @@ $('activity').onclick = () => {
   };
 };
 $('stopWork').onclick = () => { state.stop = true; $('stopWork').disabled = true; $('stopWork').textContent = 'Stopping…'; };
+$('closeWork').onclick = () => { $('workStatus').hidden = true; };
 $('albumSearch').oninput = drawAlbums;
+$('albumSort').onchange = () => { remember(albumSortKey, $('albumSort').value); drawAlbums(); };
 $('toggleAlbums').onclick = () => {
   const expanded = document.querySelector('.sidebar').classList.toggle('albums-open');
   $('toggleAlbums').setAttribute('aria-expanded', String(expanded));
 };
+$('albumNav').addEventListener('click', event => {
+  const head = event.target.closest('[data-album-group]');
+  if (!head) return;
+  const closed = closedGroups();
+  if (head.getAttribute('aria-expanded') === 'true') closed.add(head.dataset.albumGroup);
+  else closed.delete(head.dataset.albumGroup);
+  remember(albumGroupsKey, JSON.stringify([...closed]));
+  drawAlbums();
+  $('albumNav').querySelector(`[data-album-group="${CSS.escape(head.dataset.albumGroup)}"]`)?.focus();
+});
 $('albumNav').onclick = event => {
   const album = event.target.closest('[data-album]');
   if (album) browse('all', album.dataset.album);

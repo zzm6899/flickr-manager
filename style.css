@@ -200,7 +200,7 @@ a.button { text-decoration: none; color: var(--ink); }
 .work-status { border-left: 4px solid var(--accent); }
 .work-status p { margin: 0; }
 #workMessage { overflow-wrap: anywhere; font-weight: 600; }
-#uploadStats { color: var(--ink-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+#uploadStats, #workTiming { color: var(--ink-muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 progress { accent-color: var(--accent); width: 100%; height: 8px; }
 .queued-uploads > .row, #queuedUploadList li { justify-content: space-between; }
 .queued-uploads p { margin: var(--space-1) 0; color: var(--ink-muted); font-size: 13px; }
@@ -568,3 +568,19 @@ dialog::backdrop { background: var(--scrim); }
 .preview-table mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
 .try-search { padding: 2px 6px; margin: 1px 0; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-sunken); color: var(--ink); cursor: pointer; }
 .try-search:hover { border-color: var(--accent-text); }
+
+/* Sidebar: line icons, album covers, grouped albums and the album sort. */
+.nav svg.nav-icon { width: 18px; height: 18px; margin-right: 8px; vertical-align: -4px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; color: var(--ink-muted); }
+.nav[aria-current] svg.nav-icon { color: var(--accent-text); }
+.section-title #albumSort { margin-left: auto; margin-right: var(--space-1, 4px); width: auto; max-width: 8.5rem; min-height: 32px; padding: 2px 20px 2px 6px; font-size: 12px; font-weight: 600; }
+.nav .album-label { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.album-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.nav .album-thumb { flex: none; display: block; width: 24px; height: 24px; border-radius: 6px; object-fit: cover; background: var(--surface-sunken); border: 1px solid var(--line); }
+.album-link { min-height: 36px; padding-top: 4px; padding-bottom: 4px; }
+.album-group-head { color: var(--ink); font-weight: 600; }
+.album-group-head .chevron { flex: none; width: 24px; height: 24px; display: grid; place-items: center; }
+.album-group-head .chevron::before { content: ""; width: 7px; height: 7px; border-right: 2px solid var(--ink-muted); border-bottom: 2px solid var(--ink-muted); transform: rotate(-45deg); transition: transform .15s; }
+.album-group-head[aria-expanded="true"] .chevron::before { transform: rotate(45deg) translate(-2px, -2px); }
+.album-group-items { margin-left: 12px; padding-left: 8px; border-left: 1px solid var(--line); }
+.work-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-2); }
+.work-head .square { flex: none; width: 28px; height: 28px; min-height: 28px; padding: 0; color: var(--ink-muted); }

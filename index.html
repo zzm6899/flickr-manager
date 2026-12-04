@@ -22,13 +22,13 @@
     <header class="brand"><span class="brand-mark" aria-hidden="true"></span>Flickr Manager <button id="toggleAlbums" class="button subtle" aria-controls="albumsPanel" aria-expanded="false">Albums</button></header>
     <div class="side-section">
       <h2>Library</h2>
-      <button class="nav" data-view="all"><span><span aria-hidden="true">▦</span> All photos</span><span id="allCount"></span></button>
-      <button class="nav" data-view="unfiled"><span><span aria-hidden="true">◇</span> Not in an album</span><span id="unfiledCount"></span></button>
-      <button class="nav" data-view="tags"><span><span aria-hidden="true">#</span> Tags</span><span id="tagCount"></span></button>
-      <button class="nav" data-view="stats"><span><span aria-hidden="true">▥</span> Stats</span><span></span></button>
+      <button class="nav" data-view="all"><span><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>All photos</span><span id="allCount"></span></button>
+      <button class="nav" data-view="unfiled"><span><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3" stroke-dasharray="3 3"/></svg>Not in an album</span><span id="unfiledCount"></span></button>
+      <button class="nav" data-view="tags"><span><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3a1 1 0 0 1 0 1.4l-7.3 7.3a1 1 0 0 1-1.4 0z"/><circle cx="8.5" cy="8.5" r="1.5"/></svg>Tags</span><span id="tagCount"></span></button>
+      <button class="nav" data-view="stats"><span><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-8M12 20V5M19 20v-5"/></svg>Stats</span><span></span></button>
     </div>
     <div class="side-section album-section" id="albumsPanel">
-      <div class="section-title"><h2>Albums</h2><button class="square" id="newAlbum" aria-label="Create album" title="Create album">+</button></div>
+      <div class="section-title"><h2>Albums</h2><select id="albumSort" aria-label="Sort albums" title="Sort albums"><option value="flickr">Flickr order</option><option value="az">A–Z</option><option value="size">Most photos</option><option value="new">Newest</option></select><button class="square" id="newAlbum" aria-label="Create album" title="Create album">+</button></div>
       <input type="search" id="albumSearch" placeholder="Find an album…" aria-label="Find an album">
       <nav id="albumNav" aria-label="Albums"></nav>
     </div>
@@ -136,7 +136,7 @@
         </div>
       </div>
       <div class="result-row" id="photoResultRow"><span><span id="resultCount" role="status"></span> <span class="hint" id="selectHint">Tip: Shift-click selects a range, Ctrl-click picks several, or turn on Select mode.</span></span><div class="row"><div class="pager-top" id="pagerTop" hidden><label class="per-page">Per page <select id="perPage"><option>10</option><option>25</option><option>50</option><option>100</option><option>200</option></select></label><button class="button square" type="button" data-page="prev" aria-label="Previous page">‹</button><span class="page-status" id="pageStatus"></span><button class="button square" type="button" data-page="next" aria-label="Next page">›</button></div><button class="button" id="undoWork" type="button" hidden>Undo</button><button class="button subtle" id="activity" hidden>View activity</button><button class="button" id="stopWork" hidden>Stop after current</button></div></div>
-      <div class="work-status" id="workStatus" hidden><p id="workMessage" role="status"></p><progress id="workProgress" aria-label="Operation progress"></progress><p id="uploadStats" hidden></p></div>
+      <div class="work-status" id="workStatus" hidden><div class="work-head"><p id="workMessage" role="status"></p><button class="square subtle" id="closeWork" type="button" aria-label="Close this message" title="Close" hidden>×</button></div><progress id="workProgress" aria-label="Operation progress"></progress><p id="workTiming" hidden></p><p id="uploadStats" hidden></p></div>
       <section class="queued-uploads" id="queuedUploads" aria-labelledby="queuedUploadsTitle" hidden>
         <div class="row"><strong id="queuedUploadsTitle">Waiting uploads</strong><button class="button" id="continueUploads" hidden>Resume queue</button></div>
         <p id="queuedUploadStatus"></p><ol id="queuedUploadList"></ol>
