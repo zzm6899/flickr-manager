@@ -50,7 +50,7 @@ async function start(appDir, releaseDir) {
 test('reports a newer release', async () => {
   const server = await start(appCopy(), release());
   const status = await (await server.request('/api/update')).json();
-  assert.equal(status.current, '1.1.0');
+  assert.equal(status.current, JSON.parse(readFileSync(join(root, 'version.json'), 'utf8')).version);
   assert.equal(status.latest, '9.9.9');
   assert.equal(status.newer, true);
   assert.equal(status.canInstall, true);
@@ -104,6 +104,19 @@ test('installs only the listed app files, keeps a backup and restarts', async ()
   assert.equal(existsSync(join(appDir, '.previous-version', 'style.css')), false, 'unchanged files are not touched');
   for (const stray of ['runtime', 'evil.sh', 'escape.js']) assert.equal(existsSync(join(appDir, stray)), false, stray);
   assert.equal(existsSync(join(appDir, '..', 'escape.js')), false);
+});
+
+test('an installed app copy without launch scripts does not get them from an update', async () => {
+  const appDir = appCopy();
+  const scripts = ['start-flickr.ps1', 'Start Flickr Manager.cmd', 'Start Flickr Manager.command', 'README.txt', 'README.md'];
+  for (const file of scripts) rmSync(join(appDir, file));
+  const server = await start(appDir, release());
+  const installed = await server.request('/api/update', { body: {} });
+  assert.equal(installed.status, 200);
+  assert.equal(await server.exited, 75);
+  assert.match(readFileSync(join(appDir, 'app.js'), 'utf8'), /^\/\/ updated app/);
+  for (const file of scripts) assert.equal(existsSync(join(appDir, file)), false, file);
+  assert.ok(existsSync(join(appDir, 'flickr-credentials.ps1')), 'core files are still kept up to date');
 });
 
 test('the update check works offline without breaking the app', async () => {

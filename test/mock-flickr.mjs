@@ -3,7 +3,9 @@
 // It replaces fetch for flickr.com hosts, checks OAuth signatures and keeps a small in-memory library.
 // MOCK_STATE_FILE persists the library between restarts; MOCK_OFFLINE, MOCK_REVOKE_TOKENS and
 // MOCK_FAIL_PHOTO / MOCK_FAIL_ADD_TAG simulate outages, revoked sign-ins and per-photo failures.
-import { createHmac } from 'node:crypto';
+// MOCK_BUSY_CALLS (with MOCK_BUSY_METHOD) answers that many API calls with HTTP 503 first, and
+// MOCK_UPLOAD_DROP=1 stores each new upload but loses the reply, like a dropped connection.
+import { createHash, createHmac } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 export const VALID_KEY = '0123456789abcdef0123456789abcdef';
@@ -244,7 +246,49 @@ globalThis.fetch = async (input, options = {}) => {
   if (path === 'https://api.flickr.com/services/rest') {
     const params = new URLSearchParams(String(options.body));
     if (!verify('POST', path, params)) return failure(96, 'Invalid signature');
+    const busyMethod = process.env.MOCK_BUSY_METHOD;
+    if ((db.busy || 0) < Number(process.env.MOCK_BUSY_CALLS || 0) && (!busyMethod || params.get('method') === busyMethod)) {
+      db.busy = (db.busy || 0) + 1;
+      save();
+      const status = Number(process.env.MOCK_BUSY_STATUS || 503);
+      // A 502 stands for a gateway that lost Flickr's reply after the change was made.
+      if (status === 502) rest(params);
+      return text('Bad gateway', status);
+    }
     return rest(params);
   }
+  if (url.href === 'https://up.flickr.com/services/upload/') return upload(url.href, options.body);
   return text('Not found', 404);
 };
+
+const xml = body => text(`<?xml version="1.0" encoding="utf-8" ?>\n<rsp ${body}</rsp>`);
+
+async function upload(href, form) {
+  const params = new URLSearchParams();
+  let photo;
+  for (const [name, value] of form) {
+    if (name === 'photo') photo = value;
+    else params.append(name, value);
+  }
+  if (!verify('POST', href, params)) return xml('stat="fail"><err code="96" msg="Invalid signature" />');
+  db.calls.push('upload');
+  const fingerprint = createHash('sha1').update(Buffer.from(await photo.arrayBuffer())).digest('hex');
+  const existing = db.photos.find(item => item.fingerprint === fingerprint);
+  if (params.get('dedup_check') && existing) {
+    save();
+    return xml(`stat="fail"><err code="9" msg="Duplicate photo" />\n<duplicate_photo_id>${existing.id}</duplicate_photo_id>\n`);
+  }
+  const id = String(Math.max(...db.photos.map(item => Number(item.id))) + 1);
+  db.photos.push({
+    id, title: params.get('title') || photo.name, description: params.get('description') || '', tags: parseTags(params.get('tags') || ''),
+    ispublic: Number(params.get('is_public') || 0), isfriend: 0, isfamily: 0, dateupload: Math.floor(Date.now() / 1000),
+    datetaken: '2026-11-30 12:00:00', views: 0, fingerprint,
+  });
+  save();
+  if (process.env.MOCK_UPLOAD_DROP === '1' && !(db.dropped ||= []).includes(fingerprint)) {
+    db.dropped.push(fingerprint);
+    save();
+    throw new TypeError('fetch failed');
+  }
+  return xml(`stat="ok">\n<photoid>${id}</photoid>\n`);
+}

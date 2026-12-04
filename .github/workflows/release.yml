@@ -1,19 +1,36 @@
 name: Release
 
-# Push a tag such as v1.2.0, or run this workflow by hand, to build portable ZIPs for
-# Windows (x64, ARM64) and macOS (Apple Silicon, Intel) with the official Node.js runtime inside,
-# plus the app-only ZIP and SHA256SUMS.txt that the in-app updater installs from.
+# Push a tag such as v1.3.0 (or run this workflow by hand) to build and publish:
+#   Windows: Flickr-Manager-Setup-Windows-{x64,ARM64}.exe installers and portable ZIPs with Flickr Manager.exe
+#   macOS:   Flickr-Manager-macOS-{Apple-Silicon,Intel}.zip, each holding Flickr Manager.app
+#   Flickr-Manager-app-only.zip and SHA256SUMS.txt, which the in-app updater installs from.
+# Every build is installed, started, opened a second time and quit on real Windows and macOS
+# machines before anything is published. Pull requests that touch the app or its packaging run
+# the same build and checks without publishing.
 on:
   push:
     tags: ['v*']
+  pull_request:
+    paths:
+      - 'packaging/**'
+      - '.github/workflows/release.yml'
+      - 'flickr-server.mjs'
+      - 'version.json'
   workflow_dispatch:
     inputs:
       tag:
         description: Release tag to create or update, for example v1.5.0
         required: true
+      publish:
+        description: Publish the release (untick for a test build)
+        type: boolean
+        default: true
 
 permissions:
-  contents: write
+  contents: read
+
+env:
+  NODE_MAJOR: '24'
 
 jobs:
   test:
@@ -25,15 +42,27 @@ jobs:
           node-version: 24
       - run: node --test test/*.test.mjs
 
-  package:
+  build:
     needs: test
     runs-on: ubuntu-latest
-    env:
-      TAG: ${{ inputs.tag || github.ref_name }}
-      NODE_MAJOR: '24'
-      GH_TOKEN: ${{ github.token }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
+
+      - name: Work out the version
+        id: version
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then tag="v$(jq -r .version version.json)"
+          elif [ -n "$INPUT_TAG" ]; then tag="$INPUT_TAG"
+          else tag="$GITHUB_REF_NAME"; fi
+          version="${tag#v}"
+          echo "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' || { echo "Tags look like v1.2.3, got $tag"; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
 
       - name: Find the latest Node.js release
         run: |
@@ -42,57 +71,280 @@ jobs:
           echo "NODE_VERSION=${version#v}" >> "$GITHUB_ENV"
           echo "Bundling Node.js $version"
 
-      - name: Build ZIPs
+      - name: Stage the app for each platform
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
         run: |
           set -euo pipefail
           base="https://nodejs.org/dist/v${NODE_VERSION}"
-          mkdir -p downloads dist
+          mkdir -p downloads dist stage
           curl -fsSL "$base/SHASUMS256.txt" -o downloads/SHASUMS256.txt
-          shared=(index.html app.js bulk-edit.js style.css flickr-server.mjs manifest.webmanifest icon.svg icon-192.png icon-512.png montserrat.woff2 montserrat-ext.woff2 montserrat-OFL.txt README.txt README.md version.json)
-          launchers=("Start Flickr Manager.cmd" start-flickr.ps1 flickr-credentials.ps1 "Start Flickr Manager.command")
+          shared=(index.html app.js bulk-edit.js style.css flickr-server.mjs manifest.webmanifest icon.svg icon-192.png icon-512.png montserrat.woff2 montserrat-ext.woff2 montserrat-OFL.txt version.json)
           # The version shown in the app (and compared by its updater) comes from the tag.
-          jq --arg version "${TAG#v}" '.version = $version' version.json > version.tmp && mv version.tmp version.json
+          jq --arg version "$VERSION" '.version = $version' version.json > version.tmp && mv version.tmp version.json
 
-          build() {
-            local label=$1 archive=$2 kind=$3
-            local stage="stage/${label}/Flickr Manager"
-            rm -rf "stage/${label}" && mkdir -p "$stage/runtime"
+          node_runtime() {  # node_runtime <archive> <destination folder>
+            local archive=$1 into=$2
             curl -fsSL "$base/$archive" -o "downloads/$archive"
             (cd downloads && grep "  ${archive}\$" SHASUMS256.txt | sha256sum -c -)
-            cp "${shared[@]}" "$stage/"
             local unpacked="downloads/${archive%.zip}"
             unpacked="${unpacked%.tar.gz}"
-            if [ "$kind" = windows ]; then
+            mkdir -p "$into"
+            if [[ "$archive" == *.zip ]]; then
               unzip -q -o "downloads/$archive" -d downloads
-              cp "$unpacked/node.exe" "$stage/runtime/node.exe"
-              cp "Start Flickr Manager.cmd" start-flickr.ps1 flickr-credentials.ps1 "$stage/"
+              cp "$unpacked/node.exe" "$into/node.exe"
             else
               tar -xzf "downloads/$archive" -C downloads
-              cp "$unpacked/bin/node" "$stage/runtime/node"
-              cp "Start Flickr Manager.command" "$stage/"
-              chmod 755 "$stage/runtime/node" "$stage/Start Flickr Manager.command"
+              cp "$unpacked/bin/node" "$into/node"
+              chmod 755 "$into/node"
             fi
-            cp "$unpacked/LICENSE" "$stage/runtime/NODE-LICENSE.txt"
-            (cd "stage/${label}" && zip -q -r -X "../../dist/Flickr-Manager-${label}.zip" "Flickr Manager")
-            echo "Built dist/Flickr-Manager-${label}.zip"
+            cp "$unpacked/LICENSE" "$into/NODE-LICENSE.txt"
           }
 
-          # Small ZIP without Node.js, used by the in-app updater.
-          stage="stage/app-only/Flickr Manager"
-          mkdir -p "$stage"
-          cp "${shared[@]}" "${launchers[@]}" "$stage/"
-          chmod 755 "$stage/Start Flickr Manager.command"
+          # Small ZIP without Node.js, used by the in-app updater. It carries the launch scripts
+          # for copies started from the scripts; installed apps ignore those.
+          app="stage/app-only/Flickr Manager"
+          mkdir -p "$app"
+          cp "${shared[@]}" README.txt README.md flickr-credentials.ps1 start-flickr.ps1 "Start Flickr Manager.cmd" "Start Flickr Manager.command" "$app/"
+          chmod 755 "$app/Start Flickr Manager.command"
           (cd stage/app-only && zip -q -r -X ../../dist/Flickr-Manager-app-only.zip "Flickr Manager")
 
-          build Windows-x64 "node-v${NODE_VERSION}-win-x64.zip" windows
-          build Windows-ARM64 "node-v${NODE_VERSION}-win-arm64.zip" windows
-          build macOS-Apple-Silicon "node-v${NODE_VERSION}-darwin-arm64.tar.gz" mac
-          build macOS-Intel "node-v${NODE_VERSION}-darwin-x64.tar.gz" mac
-          (cd dist && sha256sum *.zip > SHA256SUMS.txt)
-          ls -la dist && cat dist/SHA256SUMS.txt
+          # Windows: the app files sit next to Flickr Manager.exe (added on the Windows build machine).
+          for arch in x64 arm64; do
+            label=$([ $arch = x64 ] && echo x64 || echo ARM64)
+            dir="stage/Windows-$label/Flickr Manager"
+            mkdir -p "$dir"
+            cp "${shared[@]}" README.txt flickr-credentials.ps1 "$dir/"
+            node_runtime "node-v${NODE_VERSION}-win-${arch}.zip" "$dir/runtime"
+          done
 
+          # macOS: Contents/Resources of the app bundle (put together on the Mac build machine).
+          for arch in arm64 x64; do
+            label=$([ $arch = arm64 ] && echo Apple-Silicon || echo Intel)
+            dir="stage/macOS-$label/Resources"
+            mkdir -p "$dir/app"
+            cp "${shared[@]}" "$dir/app/"
+            cp packaging/mac/launcher.mjs packaging/mac/AppIcon.icns "$dir/"
+            node_runtime "node-v${NODE_VERSION}-darwin-${arch}.tar.gz" "$dir/runtime"
+          done
+          echo "$NODE_VERSION" > stage/node-version.txt
+          # tar keeps the file permissions that the artifact upload would lose.
+          tar -czf staged.tgz stage dist
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: staged
+          path: staged.tgz
+          retention-days: 3
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: staged
+      - name: Unpack
+        run: tar -xzf staged.tgz
+
+      - name: Build Flickr Manager.exe
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          "[assembly: System.Reflection.AssemblyTitle(""Flickr Manager"")]
+          [assembly: System.Reflection.AssemblyProduct(""Flickr Manager"")]
+          [assembly: System.Reflection.AssemblyDescription(""Organise your Flickr library"")]
+          [assembly: System.Reflection.AssemblyVersion(""$env:VERSION.0"")]
+          [assembly: System.Reflection.AssemblyFileVersion(""$env:VERSION.0"")]" | Set-Content -Encoding utf8 version.cs
+          $csc = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+          & $csc /nologo /target:winexe /optimize+ /platform:anycpu /langversion:5 /out:"Flickr Manager.exe" `
+            /win32icon:packaging\windows\flickr-manager.ico /win32manifest:packaging\windows\app.manifest `
+            /resource:packaging\windows\flickr-manager.ico,FlickrManager.ico `
+            /reference:System.Windows.Forms.dll /reference:System.Drawing.dll `
+            packaging\windows\FlickrManager.cs version.cs
+          if ($LASTEXITCODE -ne 0) { throw 'The C# compiler failed.' }
+          foreach ($label in 'x64', 'ARM64') { Copy-Item 'Flickr Manager.exe' "stage\Windows-$label\Flickr Manager\" }
+
+      - name: Build installers and portable ZIPs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $iscc = (Get-Command iscc.exe -ErrorAction SilentlyContinue).Source
+          if (-not $iscc) { $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' }
+          if (-not (Test-Path $iscc)) { choco install innosetup --no-progress -y; $iscc = 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe' }
+          New-Item -ItemType Directory -Force out | Out-Null
+          foreach ($arch in 'x64', 'arm64') {
+            $label = if ($arch -eq 'x64') { 'x64' } else { 'ARM64' }
+            $source = Resolve-Path "stage\Windows-$label\Flickr Manager"
+            & $iscc /Q "/DAppVersion=$env:VERSION" "/DArch=$arch" "/DSourceDir=$source" "/DOutputDir=$(Resolve-Path out)" packaging\windows\installer.iss
+            if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed for $arch." }
+            Compress-Archive -Path "stage\Windows-$label\Flickr Manager" -DestinationPath "out\Flickr-Manager-Windows-$label.zip"
+          }
+          Get-ChildItem out | Format-Table Name, Length
+
+      - name: Install, start, reopen and quit on Windows
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:FLICKR_MANAGER_NO_OPEN = '1'
+          $installDir = Join-Path $env:LOCALAPPDATA 'Programs\Flickr Manager'
+          $exe = Join-Path $installDir 'Flickr Manager.exe'
+          function Wait-Status {
+            for ($i = 0; $i -lt 60; $i++) {
+              try { return Invoke-RestMethod -Uri 'http://127.0.0.1:8765/api/status' -TimeoutSec 2 } catch { Start-Sleep -Milliseconds 500 }
+            }
+            throw 'Flickr Manager did not start.'
+          }
+          function Quit-App {
+            Invoke-RestMethod -Method Post -Uri 'http://127.0.0.1:8765/api/quit' -Headers @{ Origin = 'http://127.0.0.1:8765' } -ContentType 'application/json' -Body '{}' | Out-Null
+          }
+
+          Start-Process -Wait -FilePath "out\Flickr-Manager-Setup-Windows-x64.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          if (-not (Test-Path $exe)) { throw "The installer did not put Flickr Manager in $installDir." }
+          $shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Flickr Manager.lnk'
+          if (-not (Test-Path $shortcut)) { throw 'No Start menu shortcut.' }
+
+          $tray = Start-Process -FilePath $exe -PassThru
+          $status = Wait-Status
+          if ($status.launcher -ne 'windows-app') { throw "Started as $($status.launcher), not the Windows app." }
+          if ($status.version -ne $env:VERSION) { throw "Version $($status.version), expected $env:VERSION." }
+          $node = Get-Process node | Where-Object { $_.Path -like "$installDir*" }
+          if (-not $node) { throw 'The bundled Node.js is not the one running.' }
+          if ($node.MainWindowHandle -ne 0) { throw 'A console window is showing.' }
+          Write-Host "Running $($status.version) from $installDir with no console window."
+
+          # Opening it again hands over to the running copy and exits.
+          $second = Start-Process -FilePath $exe -PassThru
+          if (-not $second.WaitForExit(10000)) { throw 'A second copy kept running.' }
+          if ((Get-Process 'Flickr Manager' -ErrorAction SilentlyContinue).Count -ne 1) { throw 'Expected one Flickr Manager.' }
+
+          Quit-App
+          if (-not $tray.WaitForExit(15000)) { throw 'Quit did not close the tray app.' }
+          Start-Sleep -Seconds 1
+          if (Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$installDir*" }) { throw 'Node.js kept running after Quit.' }
+          Write-Host 'Quit stopped everything.'
+
+          # If the tray app is ended some other way, the server goes with it.
+          $tray = Start-Process -FilePath $exe -PassThru
+          Wait-Status | Out-Null
+          Stop-Process -Id $tray.Id -Force
+          Start-Sleep -Seconds 2
+          if (Get-Process node -ErrorAction SilentlyContinue | Where-Object { $_.Path -like "$installDir*" }) { throw 'Node.js was left running after the tray app ended.' }
+          Write-Host 'Ending the tray app also stopped the server.'
+
+          Start-Process -Wait -FilePath (Join-Path $installDir 'unins000.exe') -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART'
+          for ($i = 0; $i -lt 40 -and (Test-Path $installDir); $i++) { Start-Sleep -Milliseconds 500 }
+          if (Test-Path $installDir) { throw 'Uninstalling left the app folder behind.' }
+          if (Test-Path $shortcut) { throw 'Uninstalling left the Start menu shortcut.' }
+          Write-Host 'Installed, ran and uninstalled cleanly.'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: out/*
+          retention-days: 7
+
+  mac:
+    needs: build
+    runs-on: macos-latest
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: staged
+      - name: Unpack
+        run: tar -xzf staged.tgz
+
+      - name: Build Flickr Manager.app
+        run: |
+          set -euo pipefail
+          clang -O2 -Wall -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -o launcher packaging/mac/launcher.c
+          mkdir -p out
+          for label in Apple-Silicon Intel; do
+            app="build/$label/Flickr Manager.app"
+            mkdir -p "$app/Contents/MacOS"
+            cp launcher "$app/Contents/MacOS/Flickr Manager"
+            cp -R "stage/macOS-$label/Resources" "$app/Contents/Resources"
+            # The oldest macOS the app claims to support is the one its Node.js was built for.
+            minos=$(otool -l "$app/Contents/Resources/runtime/node" | awk '/LC_BUILD_VERSION/{found=1} found && $1=="minos"{print $2; exit}')
+            test -n "$minos"
+            sed -e "s/__VERSION__/$VERSION/g" -e "s/__MIN_MACOS__/$minos/" packaging/mac/Info.plist > "$app/Contents/Info.plist"
+            plutil -lint "$app/Contents/Info.plist"
+            printf 'APPL????' > "$app/Contents/PkgInfo"
+            codesign --force --sign - "$app"
+            codesign --verify --strict --verbose=2 "$app"
+            ditto -c -k --keepParent "$app" "out/Flickr-Manager-macOS-$label.zip"
+            echo "Built $label for macOS $minos and later"
+          done
+          ls -la out
+
+      - name: Open, reopen and quit on macOS
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/smoke && mkdir /tmp/smoke
+          ditto -x -k out/Flickr-Manager-macOS-Apple-Silicon.zip /tmp/smoke
+          app="/tmp/smoke/Flickr Manager.app"
+          status() { curl -fsS --max-time 2 http://127.0.0.1:8765/api/status; }
+          wait_up() { for i in $(seq 60); do status >/dev/null 2>&1 && return 0; sleep 0.5; done; echo "Flickr Manager did not start"; cat "$HOME/Library/Logs/Flickr Manager.log" || true; return 1; }
+          wait_down() { for i in $(seq 40); do status >/dev/null 2>&1 || return 0; sleep 0.5; done; echo "Flickr Manager is still running"; return 1; }
+          quit() { curl -fsS -X POST -H 'Origin: http://127.0.0.1:8765' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8765/api/quit; echo; }
+
+          # Started from Finder (LaunchServices), the way people open it.
+          open "$app"
+          wait_up
+          sleep 5
+          status | jq -e --arg v "$VERSION" '.launcher == "mac-app" and .version == $v'
+          echo "Still running 5 s after the app's own process finished."
+          test -f "$HOME/Library/Application Support/Flickr Manager/app/flickr-server.mjs"
+
+          # Opening it again doesn't start a second copy.
+          open "$app"
+          sleep 3
+          test "$(pgrep -f 'Resources/launcher.mjs' | wc -l | tr -d ' ')" = 1
+
+          quit
+          wait_down
+          sleep 1
+          if pgrep -f 'Resources/launcher.mjs'; then echo 'The background process kept running'; exit 1; fi
+          echo 'Quit stopped everything.'
+          cat "$HOME/Library/Logs/Flickr Manager.log"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mac
+          path: out/*
+          retention-days: 7
+
+  publish:
+    needs: [build, windows, mac]
+    if: github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.build.outputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Collect files and checksums
+        run: |
+          set -euo pipefail
+          tar -xzf artifacts/staged/staged.tgz
+          cp artifacts/windows/* artifacts/mac/* dist/
+          (cd dist && sha256sum *.zip *.exe > SHA256SUMS.txt)
+          ls -la dist && cat dist/SHA256SUMS.txt
+          echo "NODE_VERSION=$(cat stage/node-version.txt)" >> "$GITHUB_ENV"
       - name: Publish to the GitHub release
         run: |
-          gh release view "$TAG" >/dev/null 2>&1 ||
-            gh release create "$TAG" --target "$GITHUB_SHA" --title "Flickr Manager $TAG" --generate-notes
-          gh release upload "$TAG" dist/*.zip dist/SHA256SUMS.txt --clobber
+          gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
+            gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Flickr Manager $TAG" --generate-notes
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" dist/*.zip dist/*.exe dist/SHA256SUMS.txt --clobber
+          echo "Published $TAG with Node.js $NODE_VERSION"
