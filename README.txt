@@ -77,6 +77,12 @@ Things to try
   searches with OR.
 - Choose 10, 25, 50, 100 or 200 photos a page. The arrows, or the left and
   right arrow keys, move between pages.
+- Jobs show how many are done and about how long is left. When one
+  finishes, x closes its card. Previews list 300 rows, with Show more and
+  Show all for the rest.
+- In the sidebar, albums that start the same way (Show 26 | Stage, Show 26
+  | Crew) are grouped under that start, which folds away. Sort albums with
+  the box next to +.
 - Shift-click selects a range and Ctrl-click (Cmd-click on a Mac) picks
   photos. Ctrl+A selects everything matching and Esc clears it. The
   selection stays while you search again.

@@ -38,9 +38,14 @@ function initialState() {
     photos.push({ id: String(6000 + n), title: `JBU${String(n).padStart(3, '0')}.jpg`, description: '', tags: [], ispublic: 1, isfriend: 0, isfamily: 0,
       dateupload: 1795000000 + n * 60, datetaken: '2026-10-01 09:00:00', views: 0, license: 0, faves: 0, comments: 0, latitude: 0, longitude: 0 });
   }
+  const albums = [{ id: '72157700000000001', title: 'Expo 2026', description: 'Day one', photos: ['5000', '5001', '5002', '5003', '5004', '5005'] }];
+  // MOCK_EXTRA_ALBUMS adds albums named like "Show 26 | Stage 1", for testing grouped albums.
+  for (let n = 1; n <= Number(process.env.MOCK_EXTRA_ALBUMS || 0); n++) {
+    albums.push({ id: '72157700000' + String(100000 + n), title: `Show 26 | Stage ${n}`, description: '', photos: ['5000', '5001', '5002'].slice(0, 1 + n % 3), created: 1790000000 + n * 86400 });
+  }
   return {
     photos,
-    albums: [{ id: '72157700000000001', title: 'Expo 2026', description: 'Day one', photos: ['5000', '5001', '5002', '5003', '5004', '5005'] }],
+    albums,
     calls: [],
   };
 }
@@ -111,7 +116,7 @@ function rest(params) {
   if (method === 'flickr.photosets.getList') {
     return json(paged('photosets', 'photoset', db.albums.map(album => ({
       id: album.id, title: { _content: album.title }, description: { _content: album.description },
-      photos: album.photos.length, primary: album.primary || album.photos[0], count_views: 321,
+      photos: album.photos.length, primary: album.primary || album.photos[0], count_views: 321, date_create: String(album.created || 1790000000),
     }))));
   }
   // MOCK_NO_STATS stands in for an account without Flickr Pro stats.
@@ -265,6 +270,8 @@ globalThis.fetch = async (input, options = {}) => {
   if (path === 'https://api.flickr.com/services/rest') {
     const params = new URLSearchParams(String(options.body));
     if (!verify('POST', path, params)) return failure(96, 'Invalid signature');
+    // MOCK_SLOW_METHOD and MOCK_SLOW_MS slow one method down, for watching progress and time left.
+    if (process.env.MOCK_SLOW_METHOD === params.get('method')) await new Promise(resolve => setTimeout(resolve, Number(process.env.MOCK_SLOW_MS || 200)));
     const busyMethod = process.env.MOCK_BUSY_METHOD;
     if ((db.busy || 0) < Number(process.env.MOCK_BUSY_CALLS || 0) && (!busyMethod || params.get('method') === busyMethod)) {
       db.busy = (db.busy || 0) + 1;
