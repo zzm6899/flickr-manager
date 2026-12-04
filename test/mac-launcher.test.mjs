@@ -98,9 +98,11 @@ test('the Mac app starts in the background, reopens, survives an update restart 
   assert.equal(running.version, '1.2.0');
   assert.ok(existsSync(join(home, 'support', 'app', 'flickr-server.mjs')), 'app files were copied out of the bundle');
 
-  const again = await launch(resources, env);
+  // Opening it again finds the running copy from the address it recorded, even on another port.
+  const again = await launch(resources, { ...env, PORT: String(await freePort()) });
   assert.equal(again.code, 0, again.output);
   assert.equal(supervisors(join(resources, 'launcher.mjs')), 1, 'opening it again does not start a second copy');
+  assert.deepEqual(JSON.parse(readFileSync(join(home, 'data', 'running.json'), 'utf8')).url, `http://127.0.0.1:${port}/`);
 
   release(releaseDir, '1.3.0');
   const origin = `http://127.0.0.1:${port}`;

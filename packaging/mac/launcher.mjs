@@ -32,8 +32,16 @@ function newer(a, b) {
   return false;
 }
 
+// The server writes the address it's using here (it may be a random port if 8765 and 8766 were taken).
+const dataDir = process.env.FLICKR_MANAGER_DATA || join(homedir(), 'Library', 'Application Support', 'Flickr Manager');
+
 async function running() {
-  for (const port of ports) {
+  let recorded = [];
+  try {
+    const { url } = JSON.parse(readFileSync(join(dataDir, 'running.json'), 'utf8'));
+    if (/^http:\/\/127\.0\.0\.1:\d+\/$/.test(url)) recorded = [Number(new URL(url).port)];
+  } catch {}
+  for (const port of [...new Set([...recorded, ...ports])]) {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/api/status`, { signal: AbortSignal.timeout(2000), redirect: 'error' });
       const body = await response.json();

@@ -250,7 +250,10 @@ globalThis.fetch = async (input, options = {}) => {
     if ((db.busy || 0) < Number(process.env.MOCK_BUSY_CALLS || 0) && (!busyMethod || params.get('method') === busyMethod)) {
       db.busy = (db.busy || 0) + 1;
       save();
-      return text('Service unavailable', 503);
+      const status = Number(process.env.MOCK_BUSY_STATUS || 503);
+      // A 502 stands for a gateway that lost Flickr's reply after the change was made.
+      if (status === 502) rest(params);
+      return text('Bad gateway', status);
     }
     return rest(params);
   }

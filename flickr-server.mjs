@@ -1,7 +1,7 @@
 import http from 'node:http';
 import { execFile, spawn } from 'node:child_process';
 import { readFile, writeFile, rename, copyFile, mkdir, stat, chmod, rm } from 'node:fs/promises';
-import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { homedir } from 'node:os';
@@ -234,8 +234,11 @@ async function reach(url, options) {
     return await fetch(url, options);
   } catch (error) {
     const timedOut = error?.name === 'TimeoutError' || error?.name === 'AbortError';
+    // These mean the connection never opened, so Flickr can't have received anything.
+    const neverSent = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT']
+      .includes(error?.cause?.code || error?.code);
     throw Object.assign(fail(timedOut ? 'Flickr took too long to respond. Try again.' :
-      'Couldn’t reach Flickr. Check your internet connection and try again.', 502), { network: true, timedOut });
+      'Couldn’t reach Flickr. Check your internet connection and try again.', 502), { network: true, timedOut, neverSent });
   }
 }
 
@@ -356,10 +359,18 @@ async function withRetries(label, attempt) {
   }
 }
 
+// Writes that leave the same result when sent twice. Anything else (creating an album, deleting,
+// removing a tag) is only sent again when Flickr clearly never acted on the first one.
+const repeatable = new Set(['flickr.photos.setMeta', 'flickr.photos.setDates', 'flickr.photos.setPerms', 'flickr.photos.addTags',
+  'flickr.photosets.editMeta', 'flickr.photosets.reorderPhotos', 'flickr.photosets.setPrimaryPhoto',
+  'flickr.photosets.addPhoto', 'flickr.photosets.removePhoto']);
+// Answers that mean Flickr turned the request away without doing it.
+const turnedAway = new Set([429, 503]);
+
 async function flickr(method, args, session) {
-  // Reads can always be retried. A write that timed out might have gone through, so only writes
-  // that clearly never reached Flickr, or that Flickr turned away as busy, are sent again.
-  const reading = /\.(get|check)/i.test(method);
+  // A dropped connection or a gateway error can arrive after Flickr made the change, so those
+  // are only retried for reads and for writes that are safe to repeat.
+  const safe = /\.(get|check)/i.test(method) || repeatable.has(method);
   return withRetries(method, async () => {
     await takeCall(session.app);
     const params = oauthParams('POST', restUrl, { method, api_key: session.app.key, format: 'json', nojsoncallback: '1', ...args }, session.app, session);
@@ -367,18 +378,18 @@ async function flickr(method, args, session) {
     try {
       response = await reach(restUrl, { ...requestTimeout(30), method: 'POST', body: params });
     } catch (error) {
-      throw Object.assign(error, { retry: reading || !error.timedOut });
+      throw Object.assign(error, { retry: safe || error.neverSent });
     }
     if (!response.ok) {
       throw Object.assign(fail(`Flickr returned HTTP ${response.status}.`, 502), {
-        retry: busyStatus.has(response.status) || (reading && response.status >= 500), retryAfter: retryAfter(response),
+        retry: turnedAway.has(response.status) || (safe && (busyStatus.has(response.status) || response.status >= 500)), retryAfter: retryAfter(response),
       });
     }
     let data;
     try {
       data = await response.json();
     } catch {
-      throw Object.assign(fail('Flickr returned an unreadable response.', 502), { retry: reading });
+      throw Object.assign(fail('Flickr returned an unreadable response.', 502), { retry: safe });
     }
     if (data.stat !== 'ok') {
       const code = Number(data.code);
@@ -846,6 +857,15 @@ async function organize(body, session) {
   return { done: ids.length - errors.length, errors };
 }
 
+async function postedSince(id, since, session) {
+  try {
+    const { photo } = await flickr('flickr.photos.getInfo', { photo_id: id }, session);
+    return photo?.owner?.nsid === session.userId && Number(photo?.dates?.posted) >= since;
+  } catch {
+    return false;
+  }
+}
+
 async function uploadPhoto(req, session) {
   const contentType = req.headers['content-type'] || '';
   if (!/^multipart\/form-data;/i.test(contentType)) throw fail('Choose an image file to upload.', 415);
@@ -866,6 +886,8 @@ async function uploadPhoto(req, session) {
   if (submitted.has('tags')) args.tags = textField(submitted.get('tags'), 'Tags', 15000);
   if (submitted.get('privacy')) Object.assign(args, flags(submitted.get('privacy')));
   const asked = Boolean(args.dedup_check);
+  // Allows for a small difference between this computer's clock and Flickr's.
+  const began = Math.floor(Date.now() / 1000) - 120;
   // A retry always asks Flickr to check for duplicates: if the first try landed after all,
   // Flickr says so instead of storing the photo twice.
   return withRetries(`Upload of ${file.name}`, async tries => {
@@ -888,9 +910,11 @@ async function uploadPhoto(req, session) {
       const code = error.match(/\bcode="(\d+)"/)?.[1];
       if (response.ok && code === '9') {
         const existing = xml.match(/<duplicate_photo_id>(\d+)<\/duplicate_photo_id>/)?.[1] || error.match(/\bduplicate_photo_id="(\d+)"/)?.[1];
-        // On a retry the "duplicate" is almost always the first try, so treat it as uploaded.
-        if (retrying && existing) return { id: existing, recovered: true };
-        if (asked || retrying) return { duplicate: true, ...(existing ? { existing } : {}), ...(retrying ? { recovered: true } : {}) };
+        // The match only counts as this upload's first try if Flickr got it after this upload began.
+        // An identical photo that was already there means the first try's fate is unknown.
+        if (retrying && existing && await postedSince(existing, began, session)) return { id: existing, recovered: true };
+        if (retrying && !asked) return { duplicate: true, unconfirmed: true, ...(existing ? { existing } : {}) };
+        if (asked || retrying) return { duplicate: true, ...(existing ? { existing } : {}) };
       }
       const rejectedFile = response.ok && ['4', '5', '8'].includes(code);
       throw Object.assign(fail(error.match(/\bmsg="([^"]*)"/)?.[1] || `Flickr could not confirm the upload (HTTP ${response.status}).`, rejectedFile ? 422 : 502), {
@@ -1367,14 +1391,41 @@ async function runningHere(port) {
   }
 }
 
+// The address in use is written down, so a second start (and the Mac app) can find it even on a
+// port picked at random because 8765 and 8766 were taken.
+const runningFile = join(dataDir, 'running.json');
+function recordRunning() {
+  try {
+    mkdirSync(dataDir, { recursive: true });
+    writeFileSync(runningFile, JSON.stringify({ url: `${origin}/`, pid: process.pid }));
+    process.on('exit', () => {
+      try { if (JSON.parse(readFileSync(runningFile, 'utf8')).pid === process.pid) rmSync(runningFile); } catch {}
+    });
+  } catch {}
+}
+
+async function recordedInstance() {
+  try {
+    const { url } = JSON.parse(readFileSync(runningFile, 'utf8'));
+    const port = Number(new URL(url).port);
+    return /^http:\/\/127\.0\.0\.1:\d+\/$/.test(url) && await runningHere(port) ? url : '';
+  } catch {
+    return '';
+  }
+}
+
+function handOver(url) {
+  console.log(`Flickr Manager is already running at ${url}`);
+  if (process.argv.includes('--open')) openBrowser(url);
+}
+
 server.on('error', async error => {
   const port = ports[attempt];
   // Starting it a second time just brings up the copy that's already running.
-  if (error.code === 'EADDRINUSE' && port && await runningHere(port)) {
-    const url = `http://${address}:${port}/`;
-    console.log(`Flickr Manager is already running at ${url}`);
-    if (process.argv.includes('--open')) openBrowser(url);
-    return;
+  if (error.code === 'EADDRINUSE' && port && await runningHere(port)) return handOver(`http://${address}:${port}/`);
+  if (error.code === 'EADDRINUSE' && ports[attempt + 1] === 0) {
+    const recorded = await recordedInstance();
+    if (recorded) return handOver(recorded);
   }
   if (['EADDRINUSE', 'EACCES'].includes(error.code) && attempt + 1 < ports.length) {
     console.log(`Port ${port} is unavailable. Trying another local port.`);
@@ -1391,6 +1442,7 @@ server.once('listening', () => {
   host = `${address}:${server.address().port}`;
   origin = `http://${host}`;
   console.log(`Flickr Manager ${appVersion}: ${origin}/`);
+  recordRunning();
   if (process.argv.includes('--open')) openBrowser(`${origin}/`);
   if (launcher === 'script') console.log('Keep this window open while you use Flickr Manager. Close it or press Ctrl+C to stop.');
 });

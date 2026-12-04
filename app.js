@@ -596,7 +596,8 @@ async function batches(report, action, ids, extra = {}) {
   for (let index = 0; index < ids.length && !state.stop; index += 25) {
     const photoIds = ids.slice(index, index + 25);
     workProgress(report.label + ' · batch ' + count(Math.floor(index / 25) + 1), report.done + report.failed, report.total);
-    if (!await flickrRoom(report, photoIds.length * (action === 'move' ? 2 : 1))) break;
+    // Visibility reads the photo and its permissions before changing them; a move adds then removes.
+    if (!await flickrRoom(report, photoIds.length * ({visibility:3, move:2}[action] || 1))) break;
     try {
       const result = await api('/api/organize', {action, photoIds, ...extra});
       addResult(report, result, photoIds.length);
@@ -2040,7 +2041,10 @@ async function uploadQueue(files, report, settings) {
         uploaded = await api('/api/upload', body);
         if (uploaded.duplicate) {
           report.duplicates++;
-          report.issues.push(path + ' · skipped because Flickr detected a duplicate.');
+          report.issues.push(path + (uploaded.unconfirmed ?
+            ' · the connection dropped, and Flickr already has an identical photo' + (uploaded.existing ? ' (photo ' + uploaded.existing + ')' : '') +
+            ', so it wasn’t sent again. Check your library if you wanted a second copy.' :
+            ' · skipped because Flickr detected a duplicate.'));
           meter.settled(file, false);
           continue;
         }

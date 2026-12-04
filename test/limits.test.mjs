@@ -2,7 +2,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { startServer, signIn, tempDir } from './helpers.mjs';
@@ -69,6 +69,22 @@ test('calls Flickr answers as busy are tried again', async () => {
   assert.match(server.output, /flickr\.photos\.setMeta: Flickr returned HTTP 503\. Trying again/);
 });
 
+test('creating an album is not sent again after an unclear failure, so it never makes two', async () => {
+  const server = await signedIn({ env: { MOCK_BUSY_CALLS: '1', MOCK_BUSY_METHOD: 'flickr.photosets.create', MOCK_BUSY_STATUS: '502' } });
+  const albums = server.flickr().albums.length;
+  const created = await server.request('/api/albums', { body: { action: 'create', title: 'Once only', photoIds: ['5006'] } });
+  assert.equal(created.status, 502);
+  assert.equal(server.flickr().albums.length, albums + 1, 'exactly one album, not two');
+  assert.equal(server.flickr().busy, 1, 'tried once');
+});
+
+test('Flickr turning a write away as busy is safe to send again', async () => {
+  const server = await signedIn({ env: { MOCK_BUSY_CALLS: '1', MOCK_BUSY_METHOD: 'flickr.photosets.create', MOCK_BUSY_STATUS: '503' } });
+  const created = await (await server.request('/api/albums', { body: { action: 'create', title: 'After a busy moment', photoIds: ['5006'] } })).json();
+  assert.match(String(created.id), /^\d+$/);
+  assert.equal(server.flickr().albums.filter(album => album.title === 'After a busy moment').length, 1);
+});
+
 test('a call that stays busy gives up after three retries', async () => {
   const server = await signedIn({ env: { MOCK_BUSY_CALLS: '10', MOCK_BUSY_METHOD: 'flickr.photos.setMeta' } });
   const result = await (await rename(server, ['5004'])).json();
@@ -100,6 +116,23 @@ test('an upload whose reply was lost is recovered without a second copy', async 
   assert.equal(photos.length, before + 1, 'only one copy on Flickr');
   assert.equal(body.id, photos.at(-1).id);
   assert.deepEqual(server.flickr().calls.filter(call => call === 'upload').length, 2);
+});
+
+test('a lost reply is not mistaken for an identical photo that was already on Flickr', async () => {
+  const dir = tempDir();
+  const first = await signedIn({ dir });
+  const { body: earlier } = await upload(first, 'IMG_9100.jpg', 'same bytes');
+  await first.stop();
+  // Pretend that copy went up last year.
+  const state = JSON.parse(readFileSync(join(dir, 'flickr.json'), 'utf8'));
+  state.photos.find(photo => photo.id === earlier.id).dateupload = 1765000000;
+  writeFileSync(join(dir, 'flickr.json'), JSON.stringify(state));
+  const server = await startServer({ dir, env: { MOCK_UPLOAD_DROP: '1' } });
+  servers.push(server);
+  await signIn(server, { key: VALID_KEY, secret: VALID_SECRET });
+  const { status, body } = await upload(server, 'IMG_9100 again.jpg', 'same bytes');
+  assert.equal(status, 200);
+  assert.deepEqual(body, { duplicate: true, unconfirmed: true, existing: earlier.id });
 });
 
 test('uploads still skip real duplicates when asked, and upload normally otherwise', async () => {
