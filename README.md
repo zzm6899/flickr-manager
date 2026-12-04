@@ -2,6 +2,8 @@
 
 An app by Zac Morgan for organizing a Flickr library. It installs like any other app on Windows and macOS and opens in your browser. It's free, and your keys and photos only ever go between your computer and Flickr.
 
+![An album in Flickr Manager with three photos selected and the bulk tools showing](docs/screenshots/library.png)
+
 ## Why I built it
 
 I can use Flickr's search to find albums by name or photos in my photostream. Once I open an album, there's no field to search for photo titles. [Flickr's search guide](https://www.flickrhelp.com/hc/en-us/articles/4404058806420-Search-Flickr-to-find-photos-people-or-groups)
@@ -10,7 +12,14 @@ I built Flickr Manager so I could type part of a photo title in a large album an
 
 ## What you can do
 
-- **Rename in bulk.** Number photos in order from any starting number (ZMO-001, ZMO-002 → zmo_001, zmo_002, or start at 100), keep each photo's existing number (ZMO003-Edit stays 003), add text to the start or end (BLP047.jpg → EVENT26_BLP047_d1.jpg), or find and replace, which marks every match in the preview, says how many titles have it and has worked examples to click (ZMO001 → ZMO_001, remove .jpg, remove -Edit). `{name}` is the title without .jpg and `{date}` the date taken. You see every new title before anything changes, with a warning when a new title is already used by another photo. Previews list 300 rows at first, with **Show more** and **Show all** for the rest.
+| Rename hundreds of photos, numbered per day | Describe and tag them in bulk | See what needs fixing |
+| --- | --- | --- |
+| ![Rename preview numbering photos from 001 on each day](docs/screenshots/rename.png) | ![Bulk descriptions and tags with tag chips and suggestions](docs/screenshots/bulk-edit.png) | ![Stats page with views per day and library totals](docs/screenshots/stats.png) |
+
+The screenshots use made-up sample photos.
+
+
+- **Rename in bulk.** Number photos in order from any starting number (ZMO-001, ZMO-002 → zmo_001, zmo_002, or start at 100), keep each photo's existing number (ZMO003-Edit stays 003), add text to the start or end (BLP047.jpg → EVENT26_BLP047_d1.jpg), or find and replace, which marks every match in the preview, says how many titles have it and has worked examples to click (ZMO001 → ZMO_001, remove .jpg, remove -Edit). `{name}` is the title without .jpg, and `{date}` and `{time}` the date and time taken. Numbers can start again each day for shoots over several days, and Letter case can make titles lowercase, UPPERCASE or Title Case. You see every new title before anything changes, with a warning when a new title is already used by another photo. Previews list 300 rows at first, with **Show more** and **Show all** for the rest.
 - **Rewrite descriptions in bulk.** Add text to the start or end, replace, clear, find and replace, or copy one photo's description and tags to the rest. `{title}`, `{date}` and `{n}` fill in for each photo. **Edit one by one** gives you a row per photo when each needs its own words.
 - **Tags.** Tags show as chips you can remove with one click. Type a tag and press Enter or a comma to add it, and a tag with spaces stays one tag. Suggestions come from tags that usually go with the photo, the album you're in and your most used tags. Add and remove tags across a selection the same way. The Tags page shows every tag with its count, spots look-alike spellings like redsea and readsea, and renames, merges or removes a tag on all its photos.
 - **Dates.** Move dates taken by a set amount when the camera clock was wrong, set one date for a batch, read the date from titles like IMG_20231104_103000 or PXL_…, or use the upload date.

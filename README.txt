@@ -53,6 +53,8 @@ Things to try
 -------------
 - Select photos, then choose Rename. zmo_{n} with 3 digits turns ZMO-001,
   ZMO-002 into zmo_001, zmo_002, and Start at picks the first number.
+  {date}_{n} with "Start the numbers again each day" numbers each day of a
+  shoot from 001. {time} is the time taken.
   Keep existing numbers keeps each photo's own number. Add text puts text
   at the start or end (BLP047.jpg becomes EVENT26_BLP047_d1.jpg). Find and
   replace changes part of every title, marks the matches in the preview and

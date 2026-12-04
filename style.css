@@ -166,12 +166,14 @@ a.button { text-decoration: none; color: var(--ink); }
 .presets { display: flex; gap: 6px; flex-wrap: wrap; }
 
 .toolbar { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; padding: var(--space-3); background: var(--surface); border-radius: var(--radius-md); box-shadow: var(--shadow-card); }
-.search { flex: 1 1 260px; max-width: 560px; display: flex; align-items: center; gap: var(--space-2); padding-left: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-full); background: var(--surface); color: var(--ink-muted); }
+.search { flex: 1 1 240px; max-width: 560px; display: flex; align-items: center; gap: var(--space-2); padding-left: var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-full); background: var(--surface); color: var(--ink-muted); }
 .search:focus-within { border-color: var(--accent-text); }
 .search > span { font-size: 22px; line-height: 1; }
 .search input[type=search] { width: 100%; border: 0; min-width: 0; background: transparent; padding-left: 0; }
 .search input:focus-visible { box-shadow: none; }
 .toolbar select, .toolbar .button, .filter-chip { border-radius: var(--radius-full); }
+/* Dropdowns size to their longest option, so long filter names would push the toolbar onto two rows. */
+.toolbar select { max-width: 11.5rem; text-overflow: ellipsis; }
 .search-help { flex: none; width: 30px; height: 30px; margin-right: 6px; border: 0; border-radius: 50%; background: var(--surface-sunken); color: var(--ink-muted); font-weight: 800; font-size: 13px; }
 .search-help:hover { color: var(--ink); }
 .filter-chip { min-height: 42px; background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }

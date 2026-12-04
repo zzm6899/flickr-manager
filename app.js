@@ -1246,12 +1246,13 @@ function renamePhotos(startMode = 'pattern') {
       </div>
       <fieldset class="bulk-fields" id="renamePattern">
         <label>Name pattern<input name="pattern" value="${esc(suggestion.pattern)}" autocomplete="off" spellcheck="false">
-          <small>{n} is the number, {name} the current title without .jpg, {title} the whole title, {date} the date taken. Example: <code>zmo_{n}</code></small></label>
+          <small>{n} is the number, {name} the current title without .jpg, {title} the whole title, {date} and {time} the date and time taken. Examples: <code>zmo_{n}</code>, <code>{date}_{n}</code></small></label>
         <div class="field-row">
           <label>Numbering<select name="numbering"><option value="sequence">Count up</option><option value="keep">Keep existing numbers</option></select></label>
           <label>Start at<input name="start" type="number" value="1" min="0" max="999999999" inputmode="numeric"></label>
           <label>Digits<input name="digits" type="number" value="${suggestion.digits}" min="1" max="8" inputmode="numeric"></label>
         </div>
+        <label class="remember"><input type="checkbox" name="restartDaily"> Start the numbers again each day (by date taken)</label>
         <label>Order<select name="order">
           <option value="title">By current title (001, 002, 010…)</option>
           <option value="shown">As shown in the grid</option>
@@ -1263,7 +1264,7 @@ function renamePhotos(startMode = 'pattern') {
         <label>Add to the start<input name="prefix" autocomplete="off" spellcheck="false" placeholder="e.g. EVENT26_"></label>
         <label>Add to the end<input name="suffix" autocomplete="off" spellcheck="false" placeholder="e.g. _day1"></label>
         <label class="remember"><input type="checkbox" name="keepExtension" checked> Keep .jpg and other file endings at the very end</label>
-        <small>{date} and {name} work here too. Text a title already starts or ends with isn’t added twice.</small>
+        <small>{date}, {time} and {name} work here too. Text a title already starts or ends with isn’t added twice.</small>
       </fieldset>
       <fieldset class="bulk-fields" id="renameReplace" hidden disabled>
         <p class="field-help">Looks for the Find text in every selected title and puts the Replace with text in its place. Matches are marked in the preview.</p>
@@ -1278,7 +1279,7 @@ function renamePhotos(startMode = 'pattern') {
           </button></li>`).join('')}</ul>
         </details>
       </fieldset>
-      <label>Letter case<select name="caseMode"><option value="keep">Keep as typed</option><option value="lower">lowercase</option><option value="upper">UPPERCASE</option></select></label>
+      <label>Letter case<select name="caseMode"><option value="keep">Keep as typed</option><option value="lower">lowercase</option><option value="upper">UPPERCASE</option><option value="title">Title Case</option></select></label>
       <label class="remember"><input type="checkbox" name="onlyChanged"> Only list titles that change</label>
     </div>
     ${previewPane}
@@ -1292,7 +1293,7 @@ function renamePhotos(startMode = 'pattern') {
 
   const form = $('dialogForm');
   const planFromForm = data => Bulk.planRename(photos, {
-    mode: data.get('mode'), pattern: data.get('pattern'), numbering: data.get('numbering'),
+    mode: data.get('mode'), pattern: data.get('pattern'), numbering: data.get('numbering'), restart: data.has('restartDaily') ? 'day' : '',
     start: data.get('start'), digits: data.get('digits'), order: data.get('order'),
     prefix: data.get('prefix') || '', suffix: data.get('suffix') || '', keepExtension: data.has('keepExtension'),
     find: data.get('find') || '', replace: data.get('replace') || '', matchCase: data.has('matchCase'),
@@ -1303,7 +1304,7 @@ function renamePhotos(startMode = 'pattern') {
     $('renamePattern').hidden = $('renamePattern').disabled = mode !== 'pattern';
     $('renameAffix').hidden = $('renameAffix').disabled = mode !== 'affix';
     $('renameReplace').hidden = $('renameReplace').disabled = mode !== 'replace';
-    form.elements.start.disabled = form.elements.numbering.value === 'keep';
+    form.elements.start.disabled = form.elements.restartDaily.disabled = form.elements.numbering.value === 'keep';
     let plan;
     try { plan = planFromForm(new FormData(form)); }
     catch (error) { plan = {rows:[], warnings:[error.message], changed:0, errors:0}; }
