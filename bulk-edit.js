@@ -257,9 +257,10 @@
     const shift = !['set', 'filename', 'uploaded'].includes(spec.mode);
     const sign = Number(spec.direction) < 0 ? -1 : 1;
     const minutes = sign * ((Number(spec.days) || 0) * 1440 + (Number(spec.hours) || 0) * 60 + (Number(spec.minutes) || 0));
-    const target = shift ? null : parseTaken(spec.when);
+    // Only "Set one date" uses the date picker. The title and upload modes find a date for each photo.
+    const target = spec.mode === 'set' ? parseTaken(spec.when) : null;
     if (shift && !minutes) warnings.push('Enter how far to move the dates.');
-    if (!shift && !target) warnings.push('Choose a date and time.');
+    if (spec.mode === 'set' && !target) warnings.push('Choose a date and time.');
     const rows = photos.map((photo, index) => {
       const from = photo.takenUnknown ? '' : String(photo.taken ?? '');
       const current = parseTaken(from);

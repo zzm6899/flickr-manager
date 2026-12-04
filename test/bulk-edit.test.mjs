@@ -212,5 +212,9 @@ test('dates can come from the title or the upload time', () => {
   const expected = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, '0')}-${String(local.getDate()).padStart(2, '0')} ` +
     `${String(local.getHours()).padStart(2, '0')}:${String(local.getMinutes()).padStart(2, '0')}:${String(local.getSeconds()).padStart(2, '0')}`;
   assert.deepEqual(uploaded.rows.map(row => [row.to, row.changed]), [[expected, true], [expected, true]]);
+  // Neither mode uses the date picker, so neither asks for a date.
+  assert.ok(!named.warnings.includes('Choose a date and time.'));
+  assert.ok(!uploaded.warnings.includes('Choose a date and time.'));
+  assert.ok(planDates(photos, { mode: 'set' }).warnings.includes('Choose a date and time.'));
 });
 
