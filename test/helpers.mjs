@@ -23,10 +23,10 @@ function freePort() {
 const testModule = name => pathToFileURL(join(root, 'test', name)).href;
 
 // appDir runs a copy of the app from another folder (the updater test rewrites its files).
-export async function startServer({ dir = tempDir(), platform = '', env = {}, port, appDir = root } = {}) {
+export async function startServer({ dir = tempDir(), platform = '', env = {}, port, appDir = root, node = process.execPath } = {}) {
   port ??= await freePort();
   const imports = platform ? ['--import', testModule(`fake-${platform}.mjs`)] : [];
-  const child = spawn(process.execPath, [...imports, '--import', testModule('mock-flickr.mjs'), join(appDir, 'flickr-server.mjs')], {
+  const child = spawn(node, [...imports, '--import', testModule('mock-flickr.mjs'), join(appDir, 'flickr-server.mjs')], {
     cwd: appDir,
     env: {
       PATH: process.env.PATH, HOME: process.env.HOME, PORT: String(port),

@@ -1,6 +1,7 @@
 // Flickr Manager.exe: starts the local Flickr Manager server with no console window, keeps an icon
 // in the notification area (Open, Show log, Quit), restarts the server after an in-app update
 // (exit code 75) and opens the existing window when it's started a second time.
+// With --background (how it starts at sign-in) it starts without opening the browser.
 //
 // Built with the C# compiler that ships with .NET Framework 4.x (every Windows 10 and 11 PC has it),
 // so it needs nothing extra installed. Keep to C# 5 syntax for that compiler.
@@ -65,7 +66,7 @@ namespace FlickrManager
         readonly JobObject job = new JobObject();
         Process process;
         string url;
-        bool openWhenReady = true;
+        bool openWhenReady = Array.IndexOf(Environment.GetCommandLineArgs(), "--background") < 0;
         bool quitting;
         DateTime startedAt;
         internal int ExitCode;
@@ -162,6 +163,7 @@ namespace FlickrManager
             info.StandardOutputEncoding = Encoding.UTF8;
             info.StandardErrorEncoding = Encoding.UTF8;
             info.EnvironmentVariables["FLICKR_MANAGER_LAUNCHER"] = "windows-app";
+            info.EnvironmentVariables["FLICKR_MANAGER_EXE"] = Application.ExecutablePath;
             process = new Process();
             process.StartInfo = info;
             process.EnableRaisingEvents = true;

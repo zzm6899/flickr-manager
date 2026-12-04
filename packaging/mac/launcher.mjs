@@ -7,8 +7,13 @@
 // Opening the app when it's already running just opens the browser again. Otherwise a small
 // background process starts the server, restarts it after an update (exit code 75) and stops
 // when the server stops (Quit in the app, or logging out).
-import { spawn } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
+//
+// The Node.js inside the bundle is copied out too (to .../Flickr Manager/runtime), so in-app
+// updates can bring a newer Node.js without touching the bundle.
+//
+// --background (used when it starts at sign-in) starts it without opening the browser.
+import { execFileSync, spawn } from 'node:child_process';
+import { chmodSync, copyFileSync, cpSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,6 +22,13 @@ const self = fileURLToPath(import.meta.url);
 const bundled = join(dirname(self), 'app');
 const home = process.env.FLICKR_MANAGER_HOME || join(homedir(), 'Library', 'Application Support', 'Flickr Manager');
 const appDir = join(home, 'app');
+const runtimeDir = join(home, 'runtime');
+const background = process.argv.includes('--background');
+// The .app this launcher belongs to (Contents/Resources/launcher.mjs → the .app folder).
+const appBundle = (() => {
+  const bundle = dirname(dirname(dirname(self)));
+  return bundle.endsWith('.app') ? bundle : '';
+})();
 const logFile = process.env.FLICKR_MANAGER_LOG || join(homedir(), 'Library', 'Logs', 'Flickr Manager.log');
 const ports = process.env.PORT ? [Number(process.env.PORT)] : [8765, 8766];
 const restartCode = 75;
@@ -79,6 +91,28 @@ function installAppFiles() {
   rmSync(old, { recursive: true, force: true });
 }
 
+// Copies the bundled Node.js out unless the copy there is already as new (an update may have
+// brought a newer one). Falls back to the bundled one if that can't be done.
+function installRuntime() {
+  const target = join(runtimeDir, 'node');
+  let have = '';
+  try { have = execFileSync(target, ['--version'], { timeout: 30000, encoding: 'utf8' }).trim().replace(/^v/, ''); } catch {}
+  if (have && !newer(process.versions.node, have)) return;
+  try {
+    mkdirSync(runtimeDir, { recursive: true });
+    const fresh = `${target}.new-${process.pid}`;
+    copyFileSync(process.execPath, fresh);
+    chmodSync(fresh, 0o755);
+    renameSync(fresh, target);
+    const licence = join(dirname(process.execPath), 'NODE-LICENSE.txt');
+    if (existsSync(licence)) copyFileSync(licence, join(runtimeDir, 'NODE-LICENSE.txt'));
+  } catch (error) {
+    console.error(`Using the Node.js inside the app: ${error.message}`);
+  }
+}
+
+const serverNode = () => existsSync(join(runtimeDir, 'node')) ? join(runtimeDir, 'node') : process.execPath;
+
 function openLog() {
   mkdirSync(dirname(logFile), { recursive: true });
   try { if (statSync(logFile).size > 1024 * 1024) renameSync(logFile, `${logFile}.old`); } catch {}
@@ -86,19 +120,20 @@ function openLog() {
 }
 
 const env = () => {
-  const vars = { ...process.env, FLICKR_MANAGER_LAUNCHER: 'mac-app' };
+  const vars = { ...process.env, FLICKR_MANAGER_LAUNCHER: 'mac-app', ...(appBundle ? { FLICKR_MANAGER_APP: appBundle } : {}) };
   delete vars.FLICKR_MANAGER_SUPERVISE;
+  delete vars.FLICKR_MANAGER_BACKGROUND;
   return vars;
 };
 
 async function supervise() {
-  let open = process.env.FLICKR_MANAGER_NO_OPEN !== '1';
+  let open = process.env.FLICKR_MANAGER_NO_OPEN !== '1' && process.env.FLICKR_MANAGER_BACKGROUND !== '1';
   const started = Date.now();
   let child = null;
   for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP']) process.on(signal, () => { if (child) child.kill('SIGTERM'); else process.exit(0); });
   for (;;) {
     const code = await new Promise(resolve => {
-      child = spawn(process.execPath, [join(appDir, 'flickr-server.mjs'), ...(open ? ['--open'] : [])], { cwd: appDir, env: env(), stdio: 'inherit' });
+      child = spawn(serverNode(), [join(appDir, 'flickr-server.mjs'), ...(open ? ['--open'] : [])], { cwd: appDir, env: env(), stdio: 'inherit' });
       child.once('error', () => resolve(1));
       child.once('exit', (exitCode, signal) => resolve(exitCode ?? (signal ? 0 : 1)));
     });
@@ -115,14 +150,15 @@ async function supervise() {
 async function launch() {
   const url = await running();
   if (url) {
-    openUrl(url);
+    if (!background) openUrl(url);
     return;
   }
   installAppFiles();
+  installRuntime();
   const log = openLog();
   const child = spawn(process.execPath, [self], {
     detached: true, stdio: ['ignore', log, log], cwd: appDir,
-    env: { ...process.env, FLICKR_MANAGER_SUPERVISE: '1' },
+    env: { ...process.env, FLICKR_MANAGER_SUPERVISE: '1', ...(background ? { FLICKR_MANAGER_BACKGROUND: '1' } : {}) },
   });
   child.unref();
 }

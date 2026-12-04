@@ -524,6 +524,7 @@ async function runWork(label, total, run, destination) {
   if (state.busy) return;
   state.busy = true;
   state.stop = false;
+  $('undoWork').hidden = true;
   $('stopWork').hidden = false;
   $('stopWork').disabled = false;
   $('stopWork').textContent = 'Stop after current';
@@ -542,6 +543,7 @@ async function runWork(label, total, run, destination) {
     state.activity = report;
     clearSelection();
     $('activity').hidden = false;
+    $('undoWork').hidden = !(report.backup && report.done);
     $('stopWork').hidden = true;
     if (state.connected) {
       try { await refreshLibrary(destination?.()); }
@@ -764,13 +766,93 @@ function bulkReady() {
   return state.selected.size > 0 && !state.busy && !state.loading;
 }
 
+const cleanTagName = value => String(value).toLowerCase().replace(/[^\p{L}\p{N}:=]/gu, '');
+const whenText = time => new Date(time).toLocaleString(undefined, {day:'numeric', month:'short', hour:'numeric', minute:'2-digit'});
+
+// Bulk edits and tag changes first save the titles, descriptions, tags and dates they're about to
+// change (on this computer), so Undo can put them back.
+async function saveBackup(label, ids) {
+  if (!state.tagNames) await loadTagNames().catch(() => {});
+  const photos = [...new Set(ids)].map(id => state.library.get(String(id))).filter(Boolean).map(photo => ({
+    id: photo.id, title: photo.rawTitle ?? '', description: photo.description ?? '',
+    tags: (photo.tags || []).map(tagName), taken: /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(photo.taken || '') ? photo.taken : ''
+  }));
+  if (!photos.length) return '';
+  try { return (await api('/api/backups', {label, photos})).id; }
+  catch (error) { throw Error('Couldn’t save a backup first, so nothing was changed. ' + error.message); }
+}
+
+// Works out the edits that put photos back the way a backup has them.
+async function restorePlan(id) {
+  const backup = await api('/api/backups/' + encodeURIComponent(id));
+  const edits = [];
+  const respelled = new Set(backup.respell || []);
+  let missing = 0, dated = 0;
+  for (const saved of backup.photos) {
+    const photo = state.library.get(saved.id);
+    if (!photo) { missing++; continue; }
+    const edit = {id: saved.id};
+    if ((photo.rawTitle ?? '') !== saved.title) edit.title = saved.title;
+    if ((photo.description ?? '') !== saved.description) edit.description = saved.description;
+    if (saved.taken && photo.taken !== saved.taken) edit.taken = saved.taken;
+    // Flickr always keeps a date taken, so a photo that had none can't go back to none.
+    if (!saved.taken && photo.taken) dated++;
+    const have = new Set((photo.tags || []).map(cleanTagName));
+    const want = new Map(saved.tags.map(tag => [cleanTagName(tag), tag]));
+    const add = [...want].filter(([clean]) => clean && !have.has(clean)).map(([, raw]) => raw);
+    const remove = [...have].filter(clean => !want.has(clean));
+    // A spelling change ("Sea Life" → "sea-life") keeps the same clean form: take the tag off and put
+    // the saved spelling back on.
+    for (const [clean, raw] of want) {
+      if (have.has(clean) && respelled.has(clean) && saved.exactTags) { remove.push(clean); add.push(raw); }
+    }
+    if (add.length) edit.addTags = add;
+    if (remove.length) edit.removeTags = remove;
+    if (Object.keys(edit).length > 1) edits.push(edit);
+  }
+  return {backup, edits, missing, dated};
+}
+
+async function confirmRestore(id) {
+  if (!state.connected) return connectPrompt();
+  if (state.busy || state.loading) return;
+  let plan;
+  try { plan = await restorePlan(id); }
+  catch (error) { return showError(error.message); }
+  const {backup, edits, missing, dated} = plan;
+  const skipped = (missing ? `<p>${esc(count(missing))} ${missing === 1 ? 'photo is' : 'photos are'} no longer in your library, so ${missing === 1 ? 'it’s' : 'they’re'} skipped.</p>` : '') +
+    (dated ? `<p>${esc(count(dated))} ${dated === 1 ? 'photo' : 'photos'} had no date taken before. Flickr always keeps a date, so ${dated === 1 ? 'it keeps' : 'they keep'} the one ${dated === 1 ? 'it has' : 'they have'} now.</p>` : '');
+  if (!edits.length) return dialog('Undo “' + backup.label + '”', '<p>Nothing to undo. These photos already match the backup from ' + esc(whenText(backup.created)) + '.</p>' + skipped);
+  dialog('Undo “' + backup.label + '”', `<p>${esc(count(edits.length))} ${edits.length === 1 ? 'photo goes' : 'photos go'} back to the titles, descriptions, tags and dates ${edits.length === 1 ? 'it' : 'they'} had on ${esc(whenText(backup.created))}.</p>` +
+    skipped + '<p>How they are now is backed up first, so you can undo this too.</p>', 'Undo changes', async () => {
+    modal.close();
+    await runWork('Undo · ' + backup.label, edits.length, report => editBatches(report, edits));
+  });
+}
+
+async function backupsDialog() {
+  if (!state.connected) return connectPrompt();
+  dialog('Backups', '<p>Loading…</p>');
+  let backups;
+  try { backups = (await api('/api/backups')).backups; }
+  catch (error) { $('dialogBody').innerHTML = '<p>' + esc(error.message) + '</p>'; return; }
+  $('dialogBody').innerHTML = '<p>Before every bulk edit and tag change, Flickr Manager saves the titles, descriptions, tags and dates it’s about to change. Undo puts them back. The last 50 are kept on this computer.</p>' +
+    (backups.length ? '<ul class="backup-list">' + backups.map(backup => `<li><div><strong>${esc(backup.label)}</strong>
+      <small>${esc(whenText(backup.created))} · ${esc(count(backup.count))} ${backup.count === 1 ? 'photo' : 'photos'}</small></div>
+      <div class="row"><button class="button" type="button" data-restore="${esc(backup.id)}">Undo</button>
+      <a class="button subtle" href="/api/backups/${encodeURIComponent(backup.id)}?download=1" download>Download</a></div></li>`).join('') + '</ul>' :
+      '<p class="preview-more">No backups yet.</p>');
+  for (const button of $('dialogBody').querySelectorAll('[data-restore]')) button.onclick = () => confirmRestore(button.dataset.restore);
+}
+
 async function editBatches(report, edits) {
+  if (!report.backup) report.backup = await saveBackup(report.label, edits.map(edit => edit.id));
   for (let index = 0; index < edits.length && !state.stop; index += 25) {
     const batch = edits.slice(index, index + 25);
     workProgress(report.label + ' · ' + count(Math.min(index + batch.length, edits.length)) + ' of ' + count(edits.length), report.done + report.failed, report.total);
     if (!await flickrRoom(report, batch.reduce((sum, edit) => sum + editCalls(edit), 0))) break;
     try {
-      addResult(report, await api('/api/bulk-edit', {edits:batch}), batch.length);
+      addResult(report, await api('/api/bulk-edit', {edits:batch, backup:report.backup}), batch.length);
     } catch (error) {
       if (error.httpStatus >= 400 && error.httpStatus < 500) {
         report.failed += batch.length;
@@ -1429,13 +1511,14 @@ const validTag = value => value && value.length <= 200 && !/["\r\n]/.test(value)
 async function runTagWork(label, action, jobs) {
   const total = jobs.reduce((sum, job) => sum + job.photoIds.length, 0);
   await runWork(label, total, async report => {
+    report.backup = await saveBackup(label, jobs.flatMap(job => job.photoIds));
     for (const job of jobs) {
       for (let index = 0; index < job.photoIds.length && !state.stop; index += 25) {
         const photoIds = job.photoIds.slice(index, index + 25);
         workProgress(label + ' · “' + tagName(job.from) + '”', processedCount(report), total);
         if (!await flickrRoom(report, photoIds.length * 3)) return;
         try {
-          addResult(report, await api('/api/tags', {action, from:job.from, to:job.to, photoIds}), photoIds.length);
+          addResult(report, await api('/api/tags', {action, from:job.from, to:job.to, photoIds, backup:report.backup}), photoIds.length);
         } catch (error) {
           if (error.httpStatus >= 400 && error.httpStatus < 500) report.failed += photoIds.length;
           else report.unknown += photoIds.length;
@@ -2322,6 +2405,22 @@ $('refresh').onclick = async () => {
   resetSelection();
   try { await refreshLibrary(); } catch (error) { showError(error.message); }
 };
+$('undoWork').onclick = () => { if (state.activity?.backup) confirmRestore(state.activity.backup); };
+$('backupsButton').onclick = backupsDialog;
+$('startAtLogin').onchange = async event => {
+  const box = event.currentTarget;
+  box.disabled = true;
+  try {
+    const result = await api('/api/startup', {enabled: box.checked});
+    box.checked = result.enabled;
+    showNotice(result.enabled ? 'Flickr Manager will start in the background when you sign in.' : 'Flickr Manager won’t start when you sign in.', 'success');
+  } catch (error) {
+    box.checked = !box.checked;
+    showError(error.message);
+  } finally {
+    box.disabled = false;
+  }
+};
 $('activity').onclick = () => {
   const report = pausedUpload || state.activity;
   if (!report || state.busy || state.loading) return;
@@ -2703,6 +2802,10 @@ if (location.protocol !== 'file:') {
     state.version = status.version || '';
     state.launcher = status.launcher || '';
     $('quitApp').hidden = !status.app;
+    if (['windows-app', 'mac-app'].includes(state.launcher)) api('/api/startup').then(startup => {
+      $('startupOption').hidden = !startup.supported;
+      $('startAtLogin').checked = startup.enabled;
+    }, () => {});
     $('versionButton').textContent = state.version ? 'Version ' + state.version : 'Check for updates';
     checkForUpdate().then(maybeAutoUpdate);
     setInterval(() => { if (!state.stopped) checkForUpdate().then(maybeAutoUpdate); }, 3 * 60 * 60 * 1000);
