@@ -85,8 +85,9 @@ jobs:
           # Node.js version tells the updater whether to bring the runtime up to date as well.
           jq --arg version "$VERSION" --arg node "$NODE_VERSION" '.version = $version | .node = $node' version.json > version.tmp && mv version.tmp version.json
 
-          node_runtime() {  # node_runtime <archive> <destination folder> <label for the runtime ZIP>
-            local archive=$1 into=$2 label=$3
+          # Unpacks one Node.js into stage/runtime-<label>/runtime and zips it on its own for the updater.
+          node_runtime() {  # node_runtime <archive> <label>
+            local archive=$1 label=$2 into="stage/runtime-$2/runtime"
             curl -fsSL "$base/$archive" -o "downloads/$archive"
             (cd downloads && grep "  ${archive}\$" SHASUMS256.txt | sha256sum -c -)
             local unpacked="downloads/${archive%.zip}"
@@ -101,8 +102,7 @@ jobs:
               chmod 755 "$into/node"
             fi
             cp "$unpacked/LICENSE" "$into/NODE-LICENSE.txt"
-            # The same runtime on its own, for the updater.
-            (cd "$(dirname "$into")" && zip -q -r -X "$GITHUB_WORKSPACE/dist/Flickr-Manager-runtime-$label.zip" "$(basename "$into")")
+            (cd "stage/runtime-$label" && zip -q -r -X "$GITHUB_WORKSPACE/dist/Flickr-Manager-runtime-$label.zip" runtime)
           }
 
           # Small ZIP without Node.js, used by the in-app updater. It carries the launch scripts
@@ -119,18 +119,20 @@ jobs:
             dir="stage/Windows-$label/Flickr Manager"
             mkdir -p "$dir"
             cp "${shared[@]}" README.txt flickr-credentials.ps1 "$dir/"
-            node_runtime "node-v${NODE_VERSION}-win-${arch}.zip" "$dir/runtime" "Windows-$label"
+            node_runtime "node-v${NODE_VERSION}-win-${arch}.zip" "Windows-$label"
+            cp -R "stage/runtime-Windows-$label/runtime" "$dir/runtime"
           done
 
-          # macOS: Contents/Resources of the app bundle (put together on the Mac build machine).
-          for arch in arm64 x64; do
-            label=$([ $arch = arm64 ] && echo Apple-Silicon || echo Intel)
-            dir="stage/macOS-$label/Resources"
-            mkdir -p "$dir/app"
-            cp "${shared[@]}" "$dir/app/"
-            cp packaging/mac/launcher.mjs packaging/mac/AppIcon.icns "$dir/"
-            node_runtime "node-v${NODE_VERSION}-darwin-${arch}.tar.gz" "$dir/runtime" "macOS-$label"
-          done
+          # macOS: Contents/Resources of one app for every Mac (put together on the Mac build machine).
+          # It carries both Node.js builds; the app's launcher picks the one for the Mac it's on.
+          dir="stage/macOS/Resources"
+          mkdir -p "$dir/app" "$dir/runtime"
+          cp "${shared[@]}" "$dir/app/"
+          cp packaging/mac/launcher.mjs packaging/mac/AppIcon.icns "$dir/"
+          node_runtime "node-v${NODE_VERSION}-darwin-arm64.tar.gz" macOS-Apple-Silicon
+          node_runtime "node-v${NODE_VERSION}-darwin-x64.tar.gz" macOS-Intel
+          cp -R stage/runtime-macOS-Apple-Silicon/runtime "$dir/runtime/arm64"
+          cp -R stage/runtime-macOS-Intel/runtime "$dir/runtime/x64"
           echo "$NODE_VERSION" > stage/node-version.txt
           # tar keeps the file permissions that the artifact upload would lose.
           tar -czf staged.tgz stage dist
@@ -285,6 +287,8 @@ jobs:
   mac:
     needs: build
     runs-on: macos-latest
+    outputs:
+      minos: ${{ steps.app.outputs.minos }}
     env:
       VERSION: ${{ needs.build.outputs.version }}
     steps:
@@ -295,39 +299,55 @@ jobs:
       - name: Unpack
         run: tar -xzf staged.tgz
 
-      - name: Build Flickr Manager.app
+      - name: Build Flickr Manager.app and the disk image
+        id: app
         run: |
           set -euo pipefail
           clang -O2 -Wall -arch arm64 -arch x86_64 -mmacosx-version-min=11.0 -o launcher packaging/mac/launcher.c
           mkdir -p out
-          for label in Apple-Silicon Intel; do
-            app="build/$label/Flickr Manager.app"
-            mkdir -p "$app/Contents/MacOS"
-            cp launcher "$app/Contents/MacOS/Flickr Manager"
-            cp -R "stage/macOS-$label/Resources" "$app/Contents/Resources"
-            # The oldest macOS the app claims to support is the one its Node.js was built for.
-            minos=$(otool -l "$app/Contents/Resources/runtime/node" | awk '/LC_BUILD_VERSION/{found=1} found && $1=="minos"{print $2; exit}')
-            test -n "$minos"
-            sed -e "s/__VERSION__/$VERSION/g" -e "s/__MIN_MACOS__/$minos/" packaging/mac/Info.plist > "$app/Contents/Info.plist"
-            plutil -lint "$app/Contents/Info.plist"
-            printf 'APPL????' > "$app/Contents/PkgInfo"
-            codesign --force --sign - "$app"
-            codesign --verify --strict --verbose=2 "$app"
-            ditto -c -k --keepParent "$app" "out/Flickr-Manager-macOS-$label.zip"
-            echo "Built $label for macOS $minos and later"
-          done
+          app="build/Flickr Manager.app"
+          mkdir -p "$app/Contents/MacOS"
+          cp launcher "$app/Contents/MacOS/Flickr Manager"
+          cp -R stage/macOS/Resources "$app/Contents/Resources"
+          # The oldest macOS the app claims to support is the newest of the two Node.js builds' minimums.
+          minos=$(for node in "$app"/Contents/Resources/runtime/*/node; do
+            otool -l "$node" | awk '/LC_BUILD_VERSION/{found=1} found && $1=="minos"{print $2; exit}'
+          done | sort -V | tail -n1)
+          test -n "$minos"
+          sed -e "s/__VERSION__/$VERSION/g" -e "s/__MIN_MACOS__/$minos/" packaging/mac/Info.plist > "$app/Contents/Info.plist"
+          plutil -lint "$app/Contents/Info.plist"
+          printf 'APPL????' > "$app/Contents/PkgInfo"
+          codesign --force --sign - "$app"
+          codesign --verify --strict --verbose=2 "$app"
+          lipo -archs "$app/Contents/MacOS/Flickr Manager"
+          # A disk image that shows the app next to Applications, so it's one drag to install.
+          python3 -m venv /tmp/dmgbuild
+          /tmp/dmgbuild/bin/pip install --quiet dmgbuild
+          /tmp/dmgbuild/bin/dmgbuild -s packaging/mac/dmg-settings.py -D app="$app" "Flickr Manager" out/Flickr-Manager-macOS.dmg
+          hdiutil verify out/Flickr-Manager-macOS.dmg
+          echo "minos=$minos" >> "$GITHUB_OUTPUT"
+          echo "Built one app for Apple Silicon and Intel, macOS $minos and later"
           ls -la out
 
-      - name: Open, reopen and quit on macOS
+      - name: Install from the disk image, open, reopen and quit on macOS
         run: |
           set -euo pipefail
-          rm -rf /tmp/smoke && mkdir /tmp/smoke
-          ditto -x -k out/Flickr-Manager-macOS-Apple-Silicon.zip /tmp/smoke
-          app="/tmp/smoke/Flickr Manager.app"
+          # Install it the way people do: open the disk image and copy the app into Applications.
+          hdiutil attach out/Flickr-Manager-macOS.dmg -nobrowse -readonly -mountpoint /tmp/dmg
+          test -L /tmp/dmg/Applications
+          rm -rf "/Applications/Flickr Manager.app"
+          ditto "/tmp/dmg/Flickr Manager.app" "/Applications/Flickr Manager.app"
+          hdiutil detach /tmp/dmg
+          app="/Applications/Flickr Manager.app"
+          support="$HOME/Library/Application Support/Flickr Manager"
           status() { curl -fsS --max-time 2 http://127.0.0.1:8765/api/status; }
           wait_up() { for i in $(seq 60); do status >/dev/null 2>&1 && return 0; sleep 0.5; done; echo "Flickr Manager did not start"; cat "$HOME/Library/Logs/Flickr Manager.log" || true; return 1; }
           wait_down() { for i in $(seq 40); do status >/dev/null 2>&1 || return 0; sleep 0.5; done; echo "Flickr Manager is still running"; return 1; }
           quit() { curl -fsS -X POST -H 'Origin: http://127.0.0.1:8765' -H 'Content-Type: application/json' -d '{}' http://127.0.0.1:8765/api/quit; echo; }
+          all_stopped() {
+            for i in $(seq 20); do pgrep -f 'Resources/launcher.mjs' >/dev/null || break; sleep 0.5; done
+            if pgrep -f 'Resources/launcher.mjs'; then echo 'The background process kept running'; exit 1; fi
+          }
 
           # Started from Finder (LaunchServices), the way people open it.
           open "$app"
@@ -335,8 +355,9 @@ jobs:
           sleep 5
           status | jq -e --arg v "$VERSION" '.launcher == "mac-app" and .version == $v'
           echo "Still running 5 s after the app's own process finished."
-          test -f "$HOME/Library/Application Support/Flickr Manager/app/flickr-server.mjs"
+          test -f "$support/app/flickr-server.mjs"
           pgrep -fl 'Application Support/Flickr Manager/runtime/node' || { echo 'The server is not running on the copied-out Node.js'; exit 1; }
+          file "$support/runtime/node" | grep -q arm64 || { echo 'This Apple Silicon Mac did not get the Apple Silicon Node.js'; exit 1; }
 
           # Opening it again doesn't start a second copy.
           open "$app"
@@ -345,9 +366,24 @@ jobs:
 
           quit
           wait_down
-          for i in $(seq 20); do pgrep -f 'Resources/launcher.mjs' >/dev/null || break; sleep 0.5; done
-          if pgrep -f 'Resources/launcher.mjs'; then echo 'The background process kept running'; exit 1; fi
+          all_stopped
           echo 'Quit stopped everything.'
+
+          # The same app on an Intel Mac: run its Intel half under Rosetta, when this machine has it.
+          if arch -x86_64 /usr/bin/true 2>/dev/null; then
+            rm -rf "$support/runtime"
+            FLICKR_MANAGER_NO_OPEN=1 arch -x86_64 "$app/Contents/MacOS/Flickr Manager"
+            wait_up
+            status | jq -e --arg v "$VERSION" '.version == $v'
+            file "$support/runtime/node" | grep -q x86_64 || { echo 'The Intel half did not use the Intel Node.js'; exit 1; }
+            quit
+            wait_down
+            all_stopped
+            rm -rf "$support/runtime"
+            echo 'The Intel half runs too.'
+          else
+            echo "Rosetta isn't installed on this machine, so the Intel half wasn't run."
+          fi
           cat "$HOME/Library/Logs/Flickr Manager.log"
 
       - name: Bring the bundled Node.js up to date on macOS
@@ -356,7 +392,7 @@ jobs:
           current=$(cat stage/node-version.txt)
           older=$(curl -fsSL https://nodejs.org/dist/index.json | jq -r --arg major "v${NODE_MAJOR}." --arg current "v$current" '[.[] | select((.version | startswith($major)) and .version != $current)][0].version')
           rm -rf /tmp/rt && mkdir -p /tmp/rt/runtime /tmp/rt/release
-          cp -R "/tmp/smoke/Flickr Manager.app/Contents/Resources/app" /tmp/rt/app
+          cp -R "/Applications/Flickr Manager.app/Contents/Resources/app" /tmp/rt/app
           curl -fsSL "https://nodejs.org/dist/$older/node-$older-darwin-arm64.tar.gz" | tar -xz -C /tmp/rt
           cp "/tmp/rt/node-$older-darwin-arm64/bin/node" /tmp/rt/runtime/node
           cp dist/Flickr-Manager-app-only.zip dist/Flickr-Manager-runtime-macOS-Apple-Silicon.zip /tmp/rt/release/
@@ -393,8 +429,10 @@ jobs:
       contents: write
     env:
       TAG: ${{ needs.build.outputs.tag }}
+      MIN_MACOS: ${{ needs.mac.outputs.minos }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
@@ -403,12 +441,24 @@ jobs:
           set -euo pipefail
           tar -xzf artifacts/staged/staged.tgz
           cp artifacts/windows/* artifacts/mac/* dist/
-          (cd dist && sha256sum *.zip *.exe > SHA256SUMS.txt)
+          (cd dist && sha256sum *.zip *.exe *.dmg > SHA256SUMS.txt)
           ls -la dist && cat dist/SHA256SUMS.txt
           echo "NODE_VERSION=$(cat stage/node-version.txt)" >> "$GITHUB_ENV"
       - name: Publish to the GitHub release
         run: |
           gh release view "$TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 ||
             gh release create "$TAG" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Flickr Manager $TAG" --generate-notes
-          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" dist/*.zip dist/*.exe dist/SHA256SUMS.txt --clobber
+          gh release upload "$TAG" -R "$GITHUB_REPOSITORY" dist/*.zip dist/*.exe dist/*.dmg dist/SHA256SUMS.txt --clobber
           echo "Published $TAG with Node.js $NODE_VERSION"
+      - name: Put the download links at the top of the release notes
+        run: |
+          set -euo pipefail
+          base="https://github.com/$GITHUB_REPOSITORY/releases/download/$TAG"
+          sed -e "s|{{BASE}}|$base|g" -e "s|{{REPO}}|https://github.com/$GITHUB_REPOSITORY|g" -e "s|{{MIN_MACOS}}|$MIN_MACOS|g" \
+            packaging/release-downloads.md > downloads.md
+          # Keeps the rest of the notes, replacing the download section if this release was built before.
+          gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" --jq '.body // ""' |
+            perl -0pe 's/<!-- downloads -->.*?<!-- \/downloads -->\s*//s' > rest.md
+          { cat downloads.md; echo; cat rest.md; } > notes.md
+          gh release edit "$TAG" -R "$GITHUB_REPOSITORY" --notes-file notes.md
+          cat notes.md
