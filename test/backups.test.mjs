@@ -16,7 +16,7 @@ async function signedIn(options = {}) {
   return server;
 }
 
-const photo = (id, extra = {}) => ({ id, title: `ZMO-${id}`, description: 'Opening ceremony', tags: ['Sea Life', 'smash'], taken: '2026-11-20 10:00:00', ...extra });
+const photo = (id, extra = {}) => ({ id, title: `ZMO-${id}`, description: 'Opening ceremony', tags: ['Sea Life', 'expo'], taken: '2026-11-20 10:00:00', ...extra });
 const save = (server, body) => server.request('/api/backups', { body });
 
 test('a backup is saved, listed newest first, read back and downloaded', async () => {
@@ -62,11 +62,11 @@ test('backups are checked, need a sign-in, and unknown ones are not found', asyn
 
 test('tag jobs fill in exact spellings and note spelling changes, for Undo', async () => {
   const server = await signedIn();
-  const { id } = await (await save(server, { label: 'Rename tags', photos: [photo('5000', { tags: ['smash', 'sealife'] }), photo('5006', { tags: ['beach', 'sealife'] })] })).json();
+  const { id } = await (await save(server, { label: 'Rename tags', photos: [photo('5000', { tags: ['expo', 'sealife'] }), photo('5006', { tags: ['beach', 'sealife'] })] })).json();
   const renamed = await (await server.request('/api/tags', { body: { action: 'rename', from: 'Sea Life', to: 'SEA-life', photoIds: ['5000', '5006'], backup: id } })).json();
   assert.deepEqual(renamed, { done: 2, errors: [] });
   const backup = await (await server.request(`/api/backups/${id}`)).json();
   assert.deepEqual(backup.respell, ['sealife']);
-  assert.deepEqual(backup.photos.map(p => [p.id, p.tags, p.exactTags]), [['5000', ['smash', 'Sea Life'], true], ['5006', ['beach', 'Sea Life'], true]]);
+  assert.deepEqual(backup.photos.map(p => [p.id, p.tags, p.exactTags]), [['5000', ['expo', 'Sea Life'], true], ['5006', ['beach', 'Sea Life'], true]]);
   assert.ok(server.flickr().photos.find(p => p.id === '5000').tags.includes('SEA-life'));
 });

@@ -142,7 +142,13 @@
         duplicates + ' photos would get the same title. Add {n} to number them.' :
         duplicates + ' photos would share a title with another selected photo.');
     }
-    return {rows, warnings, changed: rows.filter(row => row.changed).length, errors: rows.filter(row => row.error).length};
+    // How many titles the Find text turns up in, so it can be checked before replacing anything.
+    let found = null;
+    if (mode === 'replace' && spec.find) {
+      const expression = new RegExp(spec.regex ? spec.find : spec.find.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), spec.matchCase ? '' : 'i');
+      found = rows.filter(row => expression.test(row.from)).length;
+    }
+    return {rows, warnings, found, changed: rows.filter(row => row.changed).length, errors: rows.filter(row => row.error).length};
   }
 
   // Photos whose titles are the same name, ignoring case and the file extension: two cameras
@@ -203,7 +209,7 @@
   }
 
   // True when two clean tags differ by one added, removed or changed letter (redsea / readsea),
-  // but never when their numbers differ (smash2025 / smash2026 are different events).
+  // but never when their numbers differ (expo2025 / expo2026 are different events).
   function oneEditApart(a, b) {
     if (a === b || Math.abs(a.length - b.length) > 1) return false;
     if (a.replace(/\D/g, '') !== b.replace(/\D/g, '')) return false;
@@ -356,11 +362,28 @@
   //   title: desc: tag:   look in one place only, e.g. tag:cosplay or title:"day one"
   //   taken:2026-11       taken in that year, month or day; before: and after: work too
   //   zmo-010..zmo-050    numbered titles in a range (zmo-010..050 works as well)
-  const searchFields = {title: 'title', desc: 'description', description: 'description', tag: 'tag', tags: 'tag', taken: 'taken', before: 'before', after: 'after'};
+  //   starts:ZMO_ ends:_d1  titles that start or end with this (ends: looks past .jpg too)
+  //   ext:jpeg  ext:none  the title's file ending, or titles without one
+  //   like:ZMO_001        titles in the same style, with any numbers: ZMO_002, ZMO_150, but not ZMO001
+  //   a OR b              photos that match either side
+  const searchFields = {title: 'title', desc: 'description', description: 'description', tag: 'tag', tags: 'tag', taken: 'taken', before: 'before', after: 'after',
+    starts: 'starts', ends: 'ends', ext: 'ext', like: 'like'};
   const stemKey = value => String(value).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const tagKey = value => String(value).toLowerCase().replace(/[^\p{L}\p{N}:=]/gu, '');
 
+  // Splits a search at each OR that's outside quotes, so "rock OR roll" stays one phrase.
+  function orSides(query) {
+    const sides = [''];
+    for (const part of String(query ?? '').match(/"[^"]*"?|\s+OR\s+|[^"\s]+|\s+/g) || []) {
+      if (/^\s+OR\s+$/.test(part)) sides.push('');
+      else sides[sides.length - 1] += part;
+    }
+    return sides.filter(side => side.trim());
+  }
+
   function parseSearch(query) {
+    const sides = orSides(query);
+    if (sides.length > 1) return [{kind: 'or', negate: false, groups: sides.map(parseSearch)}];
     const terms = [];
     const pattern = /(-?)(?:([a-z]+):)?(?:"([^"]*)"?|(\S+))/gi;
     for (const match of String(query ?? '').matchAll(pattern)) {
@@ -391,7 +414,12 @@
         const part = frameNumber(title);
         return Boolean(part) && stemKey(part.stem) === term.stem && Number(part.number) >= term.low && Number(part.number) <= term.high;
       }
+      case 'or': return term.groups.some(group => matchesSearch(photo, group));
       case 'title': return title.includes(term.value);
+      case 'starts': return title.startsWith(term.value);
+      case 'ends': return title.endsWith(term.value) || nameOnly(title).endsWith(term.value);
+      case 'ext': return fileExtension(title) === (term.value === 'none' ? '' : term.value.replace(/^\./, ''));
+      case 'like': return titleStyle(title) === titleStyle(term.value);
       case 'description': return description.includes(term.value);
       case 'tag': return tags.includes(tagKey(term.value));
       case 'taken': return Boolean(taken) && taken.startsWith(term.value);
@@ -406,8 +434,52 @@
 
   const matchesSearch = (photo, terms) => terms.every(term => matchesTerm(photo, term) !== term.negate);
 
+  // A title's style: its letters and separators, with every run of digits as #. ZMO_001.jpg and
+  // ZMO_150 share the style "zmo_#"; ZMO001 is a different one.
+  const titleStyle = title => nameOnly(String(title ?? '').trim()).toLowerCase().replace(/\d+/g, '#');
+  const fileExtension = title => (fileEnding.exec(String(title ?? '').trim())?.[0] || '').slice(1).toLowerCase();
+
+  // Naming styles used by more than one photo, most common first, with an example of each.
+  // label shows the example with its digits as #: BLP_047.jpg is "BLP_###".
+  function titleStyles(photos) {
+    const styles = new Map();
+    for (const photo of photos) {
+      const title = String(photo.rawTitle ?? photo.title ?? '').trim();
+      const key = titleStyle(title);
+      if (!key.includes('#')) continue;
+      const style = styles.get(key) || {key, example: nameOnly(title), count: 0};
+      style.count++;
+      styles.set(key, style);
+    }
+    return [...styles.values()].filter(style => style.count > 1)
+      .map(style => ({...style, label: style.example.replace(/\d/g, '#')}))
+      .sort((a, b) => b.count - a.count || naturalCompare(a.label, b.label));
+  }
+
+  // How many titles end in each file ending; '' is titles without one.
+  function fileEndings(photos) {
+    const endings = new Map();
+    for (const photo of photos) {
+      const ending = fileExtension(photo.rawTitle ?? photo.title);
+      endings.set(ending, (endings.get(ending) || 0) + 1);
+    }
+    return [...endings].map(([ending, count]) => ({ending, count})).sort((a, b) => b.count - a.count);
+  }
+
+  // Find and replace examples shown in Rename. A click fills in the fields; the tests check each gives its result.
+  const findExamples = [
+    {label: 'Change a code', from: 'ZMO_001', to: 'EVT_001', find: 'ZMO', replace: 'EVT'},
+    {label: 'Remove .jpg', from: 'BLP_047.jpg', to: 'BLP_047', find: '\\.(jpe?g|png|heic|tiff?|dng|raw)$', replace: '', regex: true},
+    {label: 'Dashes to underscores', from: 'ZMO-001', to: 'ZMO_001', find: '-', replace: '_'},
+    {label: 'Spaces to underscores', from: 'Day 1 Stage', to: 'Day_1_Stage', find: ' ', replace: '_'},
+    {label: 'Add _ before the number', from: 'ZMO001', to: 'ZMO_001', find: '^([A-Za-z]+)(\\d+)', replace: '$1_$2', regex: true},
+    {label: 'Take the _ out', from: 'ZMO_001', to: 'ZMO001', find: '^([A-Za-z]+)_(\\d+)', replace: '$1$2', regex: true},
+    {label: 'Remove a prefix', from: 'IMG_4402.jpg', to: '4402.jpg', find: '^IMG_', replace: '', regex: true},
+    {label: 'Remove -Edit and (2)', from: 'ZMO_003-Edit (2).jpg', to: 'ZMO_003.jpg', find: '(-Edit| \\(\\d+\\))+(?=\\.\\w+$|$)', replace: '', regex: true},
+  ];
+
   root.FlickrBulk = {
-    parseSearch, matchesSearch,
+    parseSearch, matchesSearch, titleStyle, titleStyles, fileEndings, findExamples,
     parseTaken, formatTaken, planDates, dateProblem, duplicateIds, dateFromName,
     naturalCompare, lastNumber, suggestPattern, sortPhotos, fillTokens, planRename, planDescriptions, nameKey, sameNameIds,
     parseTagInput, buildEdits, titleLimit, descriptionLimit, oneEditApart, similarTagGroups, attention,

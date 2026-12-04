@@ -135,7 +135,7 @@
           <button class="button danger" id="delete">Delete…</button>
         </div>
       </div>
-      <div class="result-row" id="photoResultRow"><span><span id="resultCount" role="status"></span> <span class="hint" id="selectHint">Tip: Shift-click selects a range, Ctrl-click picks several, or turn on Select mode.</span></span><div class="row"><button class="button" id="undoWork" type="button" hidden>Undo</button><button class="button subtle" id="activity" hidden>View activity</button><button class="button" id="stopWork" hidden>Stop after current</button></div></div>
+      <div class="result-row" id="photoResultRow"><span><span id="resultCount" role="status"></span> <span class="hint" id="selectHint">Tip: Shift-click selects a range, Ctrl-click picks several, or turn on Select mode.</span></span><div class="row"><div class="pager-top" id="pagerTop" hidden><label class="per-page">Per page <select id="perPage"><option>10</option><option>25</option><option>50</option><option>100</option><option>200</option></select></label><button class="button square" type="button" data-page="prev" aria-label="Previous page">‹</button><span class="page-status" id="pageStatus"></span><button class="button square" type="button" data-page="next" aria-label="Next page">›</button></div><button class="button" id="undoWork" type="button" hidden>Undo</button><button class="button subtle" id="activity" hidden>View activity</button><button class="button" id="stopWork" hidden>Stop after current</button></div></div>
       <div class="work-status" id="workStatus" hidden><p id="workMessage" role="status"></p><progress id="workProgress" aria-label="Operation progress"></progress><p id="uploadStats" hidden></p></div>
       <section class="queued-uploads" id="queuedUploads" aria-labelledby="queuedUploadsTitle" hidden>
         <div class="row"><strong id="queuedUploadsTitle">Waiting uploads</strong><button class="button" id="continueUploads" hidden>Resume queue</button></div>
@@ -160,9 +160,15 @@
         <div class="stats-grid" id="statsGrid"></div>
       </section>
       <div class="grid" id="grid"></div>
-      <button id="loadMore" class="button more" hidden>Load more</button>
+      <nav class="pager" id="pager" aria-label="Pages" hidden>
+        <button class="button" type="button" data-page="first">« First</button>
+        <button class="button" type="button" data-page="prev">‹ Previous</button>
+        <label class="page-jump">Page <input id="pageNumber" type="number" min="1" inputmode="numeric"> of <span id="pageTotal"></span></label>
+        <button class="button" type="button" data-page="next">Next ›</button>
+        <button class="button" type="button" data-page="last">Last »</button>
+      </nav>
     </section>
-    <footer>Flickr Manager by Zac Morgan · This product uses the Flickr API but is not endorsed or certified by SmugMug, Inc.</footer>
+    <footer><a href="https://github.com/zzm6899/flickr-manager" target="_blank" rel="noopener noreferrer">Flickr Manager by Zac Morgan</a> · This product uses the Flickr API but is not endorsed or certified by SmugMug, Inc.</footer>
   </main>
   <dialog id="dialog" aria-labelledby="dialogTitle">
     <form id="dialogForm" method="dialog">

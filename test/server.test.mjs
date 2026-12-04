@@ -86,7 +86,7 @@ test('sets an album cover from one of its photos', async () => {
 test('bulk edit renames photos and adds descriptions and tags', async () => {
   const response = await server.request('/api/bulk-edit', { body: { edits: [
     { id: '5000', title: 'zmo_001' },
-    { id: '5001', title: 'zmo_002', description: 'Day one', addTags: ['smash 2026', 'cosplay'] },
+    { id: '5001', title: 'zmo_002', description: 'Day one', addTags: ['expo 2026', 'cosplay'] },
   ] } });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { done: 2, errors: [] });
@@ -95,7 +95,7 @@ test('bulk edit renames photos and adds descriptions and tags', async () => {
   assert.equal(photos[0].description, 'Opening ceremony', 'description untouched when not sent');
   assert.equal(photos[1].title, 'zmo_002');
   assert.equal(photos[1].description, 'Day one');
-  assert.deepEqual(photos[1].tags, ['smash', 'sealife', 'cosplay', 'smash 2026']);
+  assert.deepEqual(photos[1].tags, ['expo', 'sealife', 'cosplay', 'expo 2026']);
 });
 
 test('bulk edit removes tags by any spelling', async () => {
@@ -104,7 +104,7 @@ test('bulk edit removes tags by any spelling', async () => {
   ] } })).json();
   assert.deepEqual(result, { done: 1, errors: [] });
   assert.ok(!server.flickr().photos[1].tags.includes('cosplay'));
-  assert.ok(server.flickr().photos[1].tags.includes('smash'));
+  assert.ok(server.flickr().photos[1].tags.includes('expo'));
 });
 
 test('bulk edit sets dates taken', async () => {
@@ -176,21 +176,21 @@ test('removes a tag from photos', async () => {
 
 test('a failed spelling change puts the original tag back', async () => {
   await server.stop();
-  server = await startServer({ dir: server.dir, env: { MOCK_FAIL_ADD_TAG: 'SMASH' } });
+  server = await startServer({ dir: server.dir, env: { MOCK_FAIL_ADD_TAG: 'EXPO' } });
   await signIn(server, { key: VALID_KEY, secret: VALID_SECRET });
-  const result = await (await server.request('/api/tags', { body: { action: 'rename', from: 'smash', to: 'SMASH', photoIds: ['5000'] } })).json();
+  const result = await (await server.request('/api/tags', { body: { action: 'rename', from: 'expo', to: 'EXPO', photoIds: ['5000'] } })).json();
   assert.equal(result.done, 0);
   assert.match(result.errors[0], /^5000: Tag rejected/);
-  assert.ok(server.flickr().photos[0].tags.includes('smash'), 'original tag restored');
+  assert.ok(server.flickr().photos[0].tags.includes('expo'), 'original tag restored');
 });
 
 test('tag actions validate their input', async () => {
   for (const body of [
-    { action: 'rename', from: 'smash', to: '', photoIds: ['5000'] },
-    { action: 'explode', from: 'smash', photoIds: ['5000'] },
+    { action: 'rename', from: 'expo', to: '', photoIds: ['5000'] },
+    { action: 'explode', from: 'expo', photoIds: ['5000'] },
     { action: 'remove', from: '', photoIds: ['5000'] },
-    { action: 'remove', from: 'smash', photoIds: [] },
-    { action: 'rename', from: 'smash', to: 'has "quotes"', photoIds: ['5000'] },
+    { action: 'remove', from: 'expo', photoIds: [] },
+    { action: 'rename', from: 'expo', to: 'has "quotes"', photoIds: ['5000'] },
   ]) assert.equal((await server.request('/api/tags', { body })).status, 400, JSON.stringify(body));
 });
 
@@ -203,7 +203,7 @@ test('stats combine all-time totals, 14 days, popular photos and referrers', asy
   assert.match(stats.daily[13].date, /^\d{4}-\d{2}-\d{2}$/);
   assert.ok(stats.daily.every(day => day.views > 0));
   assert.ok(stats.popular.length > 0 && stats.popular[0].views >= stats.popular.at(-1).views);
-  assert.deepEqual(stats.domains.map(domain => domain.name), ['flickr.com', 'google.com', 'smash.org.au']);
+  assert.deepEqual(stats.domains.map(domain => domain.name), ['flickr.com', 'google.com', 'photos.example.org']);
   const library = await (await server.request('/api/library')).json();
   assert.ok(library.photos.some(photo => Number(photo.views) > 0), 'photos carry view counts');
 });

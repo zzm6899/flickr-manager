@@ -1,4 +1,4 @@
-/* Flickr Manager, styled with the SMASH! palette: Sakura pink accent, ink text on accent fills,
+/* Flickr Manager: pink accent, ink text on accent fills,
    Montserrat type, 4px spacing, 8px radii, one card shadow. Light and dark themes. */
 /* Montserrat (SIL OFL), split like Google Fonts so accented names (ł, ő, ș…) stay in the same face. */
 @font-face { font-family: "Montserrat"; src: url("./montserrat.woff2") format("woff2"); font-weight: 100 900; font-style: normal; font-display: swap;
@@ -225,7 +225,15 @@ progress { accent-color: var(--accent); width: 100%; height: 8px; }
 .select-mode .card:not(.selected) .thumb img { opacity: .8; }
 .empty { grid-column: 1 / -1; background: var(--surface); border: 1px dashed var(--line); border-radius: var(--radius-md); padding: var(--space-12) var(--space-4); text-align: center; color: var(--ink-muted); }
 .empty .button { margin-left: 6px; }
-.more { display: flex; margin: var(--space-6) auto 0; }
+/* Page controls: per page and arrows above the grid, the full set below it. */
+.pager { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--space-2); margin: var(--space-6) auto 0; }
+.pager-top { display: flex; align-items: center; gap: var(--space-2); font-variant-numeric: tabular-nums; }
+.pager-top .square { width: 36px; height: 36px; min-height: 36px; padding: 0; font-size: 18px; }
+.per-page { display: flex; align-items: center; gap: var(--space-2); color: var(--ink-muted); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.per-page select { min-height: 36px; padding: 4px 28px 4px 10px; }
+.page-status { min-width: 9ch; text-align: center; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.page-jump { display: flex; align-items: center; gap: var(--space-2); font-size: 14px; font-weight: 600; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.pager .page-jump input { width: 5.5ch; min-height: 40px; padding: 4px 6px; text-align: center; }
 
 /* Reorder */
 .grid-reorder { position: sticky; top: calc(var(--space-2) + var(--space-2)); z-index: var(--z-sticky); border-left: 4px solid var(--accent); box-shadow: var(--shadow-float); }
@@ -332,7 +340,10 @@ progress { accent-color: var(--accent); width: 100%; height: 8px; }
 .health b { font-variant-numeric: tabular-nums; }
 .health .button { min-height: 32px; padding: 4px var(--space-3); }
 .health li > span:first-child small { display: block; color: var(--ink-muted); font-size: 12px; line-height: 16px; }
-.health-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1, 4px); }
+/* Fixed slots for Show, Fix and × so the counts line up whether or not a row has buttons. */
+.health-actions { display: grid; grid-template-columns: 4.5rem 4rem 28px; align-items: center; gap: var(--space-1, 4px); }
+.health-actions .button { width: 100%; }
+.health b { text-align: right; min-width: 5ch; }
 .health-actions .square { width: 28px; height: 28px; min-height: 28px; padding: 0; color: var(--ink-muted); }
 .health-note { margin-top: var(--space-2); }
 .link-button { border: 0; padding: 0; background: none; color: var(--accent-text); font: inherit; font-weight: 700; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
@@ -539,3 +550,21 @@ dialog::backdrop { background: var(--scrim); }
 .row-note { display: block; color: var(--delta-down); font-size: 12px; font-weight: 600; }
 .segmented.three { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .dialog-body .segmented.three label { padding: 0 6px; line-height: 16px; }
+.find-count { margin: 0; color: var(--ink-muted); font-size: 13px; font-weight: 600; }
+
+/* On-screen help for find and replace and search. */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.field-help { margin: 0; color: var(--ink-muted); font-size: 13px; line-height: 19px; }
+.field-help code, .example-result, .try-search code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; }
+.examples { border: 1px solid var(--line); border-radius: var(--radius-md); padding: var(--space-2) var(--space-3); }
+.examples summary { cursor: pointer; font-size: 13px; font-weight: 700; padding: 4px 0; }
+.example-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; margin: var(--space-2) 0 var(--space-1); padding: 0; list-style: none; }
+.example-list button { display: grid; gap: 2px; width: 100%; min-height: 44px; padding: 6px 10px; text-align: left; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface); color: var(--ink); cursor: pointer; }
+.example-list button:hover { border-color: var(--accent-text); }
+.example-list button:focus-visible { box-shadow: var(--focus-ring); }
+.example-label { font-size: 13px; font-weight: 700; }
+.example-kind { font-size: 11px; font-weight: 600; color: var(--accent-text); }
+.example-result { color: var(--ink-muted); }
+.preview-table mark { background: color-mix(in srgb, var(--accent) 28%, transparent); color: inherit; border-radius: 3px; padding: 0 1px; }
+.try-search { padding: 2px 6px; margin: 1px 0; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-sunken); color: var(--ink); cursor: pointer; }
+.try-search:hover { border-color: var(--accent-text); }

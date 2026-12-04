@@ -54,8 +54,9 @@ Things to try
 - Select photos, then choose Rename. zmo_{n} with 3 digits turns ZMO-001,
   ZMO-002 into zmo_001, zmo_002, and Start at picks the first number.
   Keep existing numbers keeps each photo's own number. Add text puts text
-  at the start or end (BLP047.jpg becomes SMASH26_BLP047_d1.jpg). Find and
-  replace changes part of every title. The preview warns when a new title
+  at the start or end (BLP047.jpg becomes EVENT26_BLP047_d1.jpg). Find and
+  replace changes part of every title, marks the matches in the preview and
+  has examples you can click, like ZMO001 to ZMO_001. The preview warns when a new title
   is already used by another photo.
 - Descriptions & tags adds, replaces or rewrites descriptions on every
   selected photo, copies one photo's description to the rest, and adds or
@@ -70,7 +71,12 @@ Things to try
   title, camera filenames, no date taken, dates that look wrong,
   duplicate uploads or the same name as another photo.
 - Search looks in titles, descriptions and tags. Try tag:cosplay,
-  "exact phrase", -blurry, taken:2026-11 or zmo-010..zmo-050.
+  "exact phrase", -blurry, taken:2026-11 or zmo-010..zmo-050. starts:ZMO_
+  and ends:_d1 match the start or end of titles, ext:jpeg or ext:none the
+  file ending, and like:ZMO_001 every title named the same way. Join two
+  searches with OR.
+- Choose 10, 25, 50, 100 or 200 photos a page. The arrows, or the left and
+  right arrow keys, move between pages.
 - Shift-click selects a range and Ctrl-click (Cmd-click on a Mac) picks
   photos. Ctrl+A selects everything matching and Esc clears it. The
   selection stays while you search again.
@@ -80,7 +86,8 @@ Things to try
 - Stats shows all-time views, views per day, most viewed photos and where
   views come from (these need Flickr Pro stats), plus uploads per year and
   month, visibility, top tags, biggest and most viewed albums, most faved
-  photos, busiest shooting days, licences, locations and what needs fixing.
+  photos, busiest shooting days, licences, locations, how titles are named,
+  file endings and what needs fixing.
   In What needs fixing, Fix... opens the right tool, x stops counting a
   check, and Mark as fine leaves selected photos out of one.
 - The sidebar switch picks Auto, Light or Dark. Auto follows your computer.
