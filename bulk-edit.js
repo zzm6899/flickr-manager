@@ -59,21 +59,25 @@
   }
 
   const takenDate = photo => photo.takenUnknown ? '' : /^\d{4}-\d{2}-\d{2}/.exec(photo.taken || '')?.[0] || '';
+  // {time} is the time taken as 10-30-00, since colons don't suit file names.
+  const takenTime = photo => photo.takenUnknown ? '' : (/\d{2}:\d{2}:\d{2}/.exec(photo.taken || '')?.[0] || '').replace(/:/g, '-');
   const nameOnly = title => String(title ?? '').replace(fileEnding, '');
   // Titles that count as the same name: case, spaces at the ends and the file extension don't matter.
   const nameKey = title => nameOnly(String(title ?? '').trim()).toLowerCase();
   const pad = (value, digits) => String(value).padStart(Math.max(1, Math.min(Number(digits) || 1, 10)), '0');
 
   function fillTokens(template, values) {
-    return String(template ?? '').replace(/\{(n|title|name|date)\}/gi, (whole, name) => {
+    return String(template ?? '').replace(/\{(n|title|name|date|time)\}/gi, (whole, name) => {
       const value = values[name.toLowerCase()];
       return value == null ? whole : value;
     });
   }
 
+  // Title Case starts each word with a capital: after a space, _, - or (. A dot isn't a word break, so .jpg stays .jpg.
   function applyCase(value, mode) {
     if (mode === 'lower') return value.toLocaleLowerCase();
     if (mode === 'upper') return value.toLocaleUpperCase();
+    if (mode === 'title') return value.toLocaleLowerCase().replace(/(^|[\s_\-(])(\p{L})/gu, (whole, gap, letter) => gap + letter.toLocaleUpperCase());
     return value;
   }
 
@@ -105,12 +109,17 @@
     if (mode === 'replace' && !spec.find && (spec.caseMode || 'keep') === 'keep') warnings.push('Enter text to find, or choose a case change.');
     if (mode === 'affix' && !spec.prefix && !spec.suffix && (spec.caseMode || 'keep') === 'keep') warnings.push('Enter text to add to the start or the end.');
     const templates = mode === 'pattern' ? [spec.pattern] : mode === 'affix' ? [spec.prefix, spec.suffix] : [];
-    const usesDate = templates.some(text => /\{date\}/i.test(String(text ?? '')));
+    const usesDate = templates.some(text => /\{(date|time)\}/i.test(String(text ?? '')));
+    // Numbering can start again each day, for shoots over several days. Photos with no date count as one day.
+    const perDay = spec.restart === 'day', dayCounts = new Map();
     const rows = ordered.map((photo, index) => {
       const from = String(photo.title ?? '');
-      const values = {n: pad(start + index, digits), title: from, name: nameOnly(from), date: takenDate(photo)};
+      const day = takenDate(photo);
+      const place = perDay ? dayCounts.get(day) || 0 : index;
+      if (perDay) dayCounts.set(day, place + 1);
+      const values = {n: pad(start + place, digits), title: from, name: nameOnly(from), date: day, time: takenTime(photo)};
       let to, error = '';
-      if (usesDate && !values.date) error = 'No date taken to fill in {date}.';
+      if (usesDate && !values.date) error = 'No date taken to fill in {date} or {time}.';
       if (mode === 'pattern') {
         if (spec.numbering === 'keep') {
           const existing = frameNumber(from);

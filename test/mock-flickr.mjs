@@ -22,6 +22,8 @@ const thumb = (label, i) => 'data:image/svg+xml,' + encodeURIComponent(
   `<text x="200" y="165" font-family="sans-serif" font-size="40" fill="#fffef9" text-anchor="middle">${label}</text></svg>`);
 
 function initialState() {
+  // MOCK_LIBRARY loads photos and albums from a JSON file instead, for screenshots with sample photos.
+  if (process.env.MOCK_LIBRARY) return { ...JSON.parse(readFileSync(process.env.MOCK_LIBRARY, 'utf8')), calls: [] };
   const titles = ['ZMO-001', 'ZMO-002', 'ZMO-003', 'ZMO-010', 'ZMO-011', 'ZMO-100', 'Sunset at Bondi', 'IMG_4402.jpg'];
   const tags = [['expo', 'Sea Life'], ['expo', 'sealife', 'cosplay'], ['Red Sea'], ['readsea'], [], [], ['beach', 'Sea Life'], []];
   const photos = titles.map((title, i) => ({
@@ -81,7 +83,8 @@ function photoListItem(photo) {
     description: { _content: photo.description }, tags: photo.tags.map(clean).join(' '), views: String(photo.views ?? 0),
     license: String(photo.license ?? 0), count_faves: String(photo.faves ?? 0), count_comments: String(photo.comments ?? 0),
     latitude: photo.latitude ?? 0, longitude: photo.longitude ?? 0, accuracy: photo.latitude ? 16 : 0,
-    url_m: thumb(photo.title.slice(0, 12), Number(photo.id)), url_l: thumb(photo.title.slice(0, 12), Number(photo.id)),
+    // A photo's image, when the state file gives one, stands in for its Flickr picture (used for screenshots).
+    url_m: photo.image || thumb(photo.title.slice(0, 12), Number(photo.id)), url_l: photo.image || thumb(photo.title.slice(0, 12), Number(photo.id)),
   };
 }
 

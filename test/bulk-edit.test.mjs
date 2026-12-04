@@ -256,7 +256,7 @@ test('{name} drops the file ending and {date} needs a real date', () => {
     { id: '2', title: 'Mystery.jpg', taken: '2026-11-25 09:00:00', takenUnknown: true },
   ];
   const plan = planRename(photos, { pattern: '{date}_{name}_edited', order: 'shown' });
-  assert.deepEqual(plan.rows.map(row => row.error || row.to), ['2026-11-20_IMG_4402_edited', 'No date taken to fill in {date}.']);
+  assert.deepEqual(plan.rows.map(row => row.error || row.to), ['2026-11-20_IMG_4402_edited', 'No date taken to fill in {date} or {time}.']);
   assert.deepEqual(suggestPattern(['BLP047.jpg', 'BKA001.jpg']), { pattern: 'photo_{n}', digits: 3 });
 });
 
@@ -310,4 +310,22 @@ test('every find and replace example gives the result it shows', () => {
     const plan = planRename([{ id: '1', title: example.from }], { mode: 'replace', find: example.find, replace: example.replace, regex: Boolean(example.regex) });
     assert.equal(plan.rows[0].to, example.to, example.label);
   }
+});
+
+test('{time}, numbering that starts again each day, and Title Case', () => {
+  const { planRename } = globalThis.FlickrBulk;
+  const photos = [
+    { id: '1', title: 'a', taken: '2026-11-20 09:15:00' },
+    { id: '2', title: 'b', taken: '2026-11-20 10:30:05' },
+    { id: '3', title: 'c', taken: '2026-11-21 08:00:00' },
+    { id: '4', title: 'd', taken: '2026-11-21 08:05:00' },
+    { id: '5', title: 'e', taken: '2026-11-22 12:00:00' },
+  ];
+  const daily = planRename(photos, { pattern: '{date}_{n}', digits: 3, order: 'taken', restart: 'day' });
+  assert.deepEqual(daily.rows.map(row => row.to), ['2026-11-20_001', '2026-11-20_002', '2026-11-21_001', '2026-11-21_002', '2026-11-22_001']);
+  assert.deepEqual(daily.warnings, []);
+  const timed = planRename(photos.slice(0, 2), { pattern: 'shoot_{date}_{time}', order: 'taken' });
+  assert.deepEqual(timed.rows.map(row => row.to), ['shoot_2026-11-20_09-15-00', 'shoot_2026-11-20_10-30-05']);
+  const titled = planRename([{ id: '1', title: 'day one_main stage-crew (b).JPG' }, { id: '2', title: 'IMG_4402.jpg' }], { mode: 'replace', find: '', caseMode: 'title' });
+  assert.deepEqual(titled.rows.map(row => row.to), ['Day One_Main Stage-Crew (B).jpg', 'Img_4402.jpg']);
 });
