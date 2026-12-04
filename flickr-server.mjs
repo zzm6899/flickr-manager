@@ -1051,7 +1051,7 @@ async function github(url, limit) {
 }
 
 const platformAssets = () => {
-  if (process.platform === 'darwin') return [`Flickr-Manager-macOS-${process.arch === 'arm64' ? 'Apple-Silicon' : 'Intel'}.zip`];
+  if (process.platform === 'darwin') return ['Flickr-Manager-macOS.dmg', `Flickr-Manager-macOS-${process.arch === 'arm64' ? 'Apple-Silicon' : 'Intel'}.zip`];
   if (process.platform !== 'win32') return [];
   const arch = process.arch === 'arm64' ? 'ARM64' : 'x64';
   const setup = `Flickr-Manager-Setup-Windows-${arch}.exe`, zip = `Flickr-Manager-Windows-${arch}.zip`;

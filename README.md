@@ -45,9 +45,9 @@ Prefer not to install? Download the portable ZIP ([x64](https://github.com/zzm68
 
 **macOS 13.5 or later (Apple Silicon or Intel)**
 
-1. Download the app for your Mac: [Apple Silicon](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-macOS-Apple-Silicon.zip) (M1 and newer) or [Intel](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-macOS-Intel.zip). Not sure? Apple menu → About This Mac shows *Chip* (Apple Silicon) or *Processor* (Intel).
-2. Double-click the ZIP, then drag **Flickr Manager** into your **Applications** folder.
-3. Open Flickr Manager. The first time, macOS says it can't check the app for malicious software, because it isn't from a paid-up Apple developer. Choose **Done**, then open **System Settings → Privacy & Security**, scroll down to **Security**, choose **Open Anyway** next to Flickr Manager, and confirm with your password. You only do this once.
+1. Download [Flickr-Manager-macOS.dmg](https://github.com/zzm6899/flickr-manager/releases/latest/download/Flickr-Manager-macOS.dmg). It's one download for every Mac.
+2. Open it, and drag **Flickr Manager** onto the **Applications** folder beside it.
+3. Open Flickr Manager from Applications. The first time, macOS says it can't check the app for malicious software, because it isn't from a paid-up Apple developer. Choose **Done**, then open **System Settings → Privacy & Security**, scroll down to **Security**, choose **Open Anyway** next to Flickr Manager, and confirm with your password. You only do this once.
 4. Flickr Manager opens in your browser. To open it again, open the app again. To stop it, choose **Quit** at the bottom of the sidebar.
 
 Everything the app needs, Node.js included, comes with it.
@@ -135,7 +135,7 @@ You'll need Node.js 22 or newer. There are no npm dependencies.
 
 - Run it: `node flickr-server.mjs --open`, or double-click `Start Flickr Manager.cmd` / `Start Flickr Manager.command`.
 - Test it: `node --test test/*.test.mjs`. The tests use a stand-in for Flickr and GitHub, so they need no account or network.
-- Release it: set the version in `version.json`, then push a matching tag such as `v1.3.0`. GitHub Actions runs the tests and builds everything with Node.js bundled. Windows gets the installers and portable ZIPs (`packaging/windows`: a small tray app in C#, and an Inno Setup script). macOS gets `Flickr Manager.app` (`packaging/mac`). It also builds the app-only ZIP and `SHA256SUMS.txt` that the updater installs from. Each build is installed, started, opened a second time and quit on real Windows and Mac machines before it's published. Pull requests that touch the packaging run the same checks without publishing.
+- Release it: set the version in `version.json`, then push a matching tag such as `v1.3.0`. GitHub Actions runs the tests and builds everything with Node.js bundled. Windows gets the installers and portable ZIPs (`packaging/windows`: a small tray app in C#, and an Inno Setup script). macOS gets one `Flickr Manager.app` for Apple Silicon and Intel, on a disk image (`packaging/mac`; the .dmg layout is built with dmgbuild). Each release's notes start with the download links (`packaging/release-downloads.md`). It also builds the app-only ZIP and `SHA256SUMS.txt` that the updater installs from. Each build is installed, started, opened a second time and quit on real Windows and Mac machines before it's published. Pull requests that touch the packaging run the same checks without publishing.
 - Node.js updates: every week `.github/workflows/node-update.yml` compares the newest Node.js 24 with the one in the latest release. When there's a newer one, it runs the Release workflow on that release's tag as the next patch version. Each release also carries `Flickr-Manager-runtime-*.zip`, which the updater uses to replace the bundled Node.js. GitHub pauses scheduled workflows in repositories with no activity for 60 days. Run it by hand from the Actions tab to start it again.
 - Change the icon: edit `icon.svg`, then run `python3 packaging/make-icons.py`.
 
