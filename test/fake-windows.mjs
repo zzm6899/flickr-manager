@@ -24,6 +24,25 @@ esac
 `);
 chmodSync(shell, 0o755);
 
+// reg.exe keeps the one Run value the app uses in a file.
+const registry = join(root, 'registry.txt');
+const reg = join(root, 'System32', 'reg.exe');
+writeFileSync(reg, `#!/bin/sh
+command="$1"; shift
+data=""
+while [ $# -gt 0 ]; do
+  if [ "$1" = "/d" ]; then data="$2"; fi
+  shift
+done
+case "$command" in
+  query) [ -f "${registry}" ] || exit 1
+    printf '\\r\\nHKEY_CURRENT_USER\\\\Software\\\\Microsoft\\\\Windows\\\\CurrentVersion\\\\Run\\r\\n    Flickr Manager    REG_SZ    %s\\r\\n' "$(cat "${registry}")" ;;
+  add) printf '%s' "$data" > "${registry}" ;;
+  delete) [ -f "${registry}" ] || exit 1; rm -f "${registry}" ;;
+esac
+`);
+chmodSync(reg, 0o755);
+
 Object.defineProperty(process, 'platform', { value: 'win32' });
 process.env.SystemRoot = root;
 process.env.LOCALAPPDATA = root;

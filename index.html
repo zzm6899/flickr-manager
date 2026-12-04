@@ -43,10 +43,12 @@
         <label><input type="radio" name="theme" value="light"> Light</label>
         <label><input type="radio" name="theme" value="dark"> Dark</label>
       </div>
+      <label class="startup-option" id="startupOption" hidden><input type="checkbox" id="startAtLogin"> Start when I sign in</label>
       <button id="credentialSettings" class="button subtle">API settings</button>
       <button id="updatePill" class="update-pill" type="button" hidden></button>
       <div class="footer-links">
         <button id="versionButton" class="version-link" type="button" title="Check for updates">Flickr Manager</button>
+        <button id="backupsButton" class="version-link" type="button" title="Undo earlier bulk edits">Backups</button>
         <button id="quitApp" class="version-link" type="button" title="Stop Flickr Manager on this computer" hidden>Quit</button>
       </div>
     </div>
@@ -132,7 +134,7 @@
           <button class="button danger" id="delete">Delete…</button>
         </div>
       </div>
-      <div class="result-row" id="photoResultRow"><span><span id="resultCount" role="status"></span> <span class="hint" id="selectHint">Tip: Shift-click selects a range, Ctrl-click picks several, or turn on Select mode.</span></span><div class="row"><button class="button subtle" id="activity" hidden>View activity</button><button class="button" id="stopWork" hidden>Stop after current</button></div></div>
+      <div class="result-row" id="photoResultRow"><span><span id="resultCount" role="status"></span> <span class="hint" id="selectHint">Tip: Shift-click selects a range, Ctrl-click picks several, or turn on Select mode.</span></span><div class="row"><button class="button" id="undoWork" type="button" hidden>Undo</button><button class="button subtle" id="activity" hidden>View activity</button><button class="button" id="stopWork" hidden>Stop after current</button></div></div>
       <div class="work-status" id="workStatus" hidden><p id="workMessage" role="status"></p><progress id="workProgress" aria-label="Operation progress"></progress><p id="uploadStats" hidden></p></div>
       <section class="queued-uploads" id="queuedUploads" aria-labelledby="queuedUploadsTitle" hidden>
         <div class="row"><strong id="queuedUploadsTitle">Waiting uploads</strong><button class="button" id="continueUploads" hidden>Resume queue</button></div>

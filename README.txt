@@ -87,14 +87,26 @@ bulk jobs pause with a countdown and then carry on. Stop after current works
 while they wait. If Flickr is busy or the connection drops, calls are tried
 again, and a retried upload never stores a second copy.
 
+Undo and backups
+----------------
+Before every bulk edit and tag change, the app saves the titles,
+descriptions, tags and dates it's about to change. Choose Undo when the job
+finishes, or Backups at the bottom of the sidebar for the last 50. Undo
+can't bring back deleted photos or album and visibility changes.
+
+Start when I sign in
+--------------------
+Tick Start when I sign in in the sidebar (installed Windows app and the Mac
+app). It then starts in the background without opening the browser.
+
 Updates
 -------
 Flickr Manager checks GitHub when it opens and every few hours. When a new
 version is out and nothing is running, it installs it, keeps your settings
 and sign-in, restarts, and keeps the old files in the .previous-version
-folder. To update by hand, choose the version number at the bottom of the
-sidebar and untick Install updates automatically. Update checks only
-contact GitHub.
+folder. Updates also bring Node.js security fixes. To update by hand, choose
+the version number at the bottom of the sidebar and untick Install updates
+automatically. Update checks only contact GitHub.
 
 Privacy
 -------

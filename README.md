@@ -19,12 +19,14 @@ I built Flickr Manager so I could type part of a photo title in a large album an
 - **Select like a file manager.** Shift-click for a range, Ctrl-click (⌘-click on a Mac) to pick photos, or turn on Select mode. Your selection stays while you search again.
 - **Albums.** Create an album from a selection with the cover and order you choose, add or move photos (including into a new album), set covers, and drag to reorder.
 - **Upload** files or whole folders into an existing or new album, with speed, time remaining and resume.
+- **Undo bulk edits.** Before every bulk edit and tag change, the app saves the titles, descriptions, tags and dates it's about to change. **Undo** appears when the job finishes, and **Backups** at the bottom of the sidebar lists the last 50, so you can undo older ones or download them.
 - **Delete safely.** Deleting shows the photos first, asks you to type *delete* for big batches, and offers to just remove them from the album instead.
 - **Stats.** All-time views, views per day for the last two weeks, your most viewed photos and where views come from (these need Flickr Pro stats). Alongside them: uploads per year and month, who can see your photos, top tags, biggest albums, and a list of what needs fixing that jumps straight to those photos.
 - **Light and dark.** The app follows your computer's light or dark setting, or you can pick one at the bottom of the sidebar.
 - **Stays inside Flickr's limits.** Flickr asks each API key to stay under 3,600 calls an hour, and has switched off keys that went over. Flickr Manager counts every call (uploads included). Big jobs pause just under the limit with a countdown, then carry on by themselves.
 - **Copes with hiccups.** When Flickr is busy or the connection drops, calls are retried. An upload whose reply got lost is checked against Flickr's duplicate detection, so a retry never stores a second copy.
-- **Updates itself.** New versions install automatically when nothing is running, or you can switch that off and update with one click.
+- **Updates itself.** New versions install automatically when nothing is running, or you can switch that off and update with one click. Updates also bring Node.js security fixes.
+- **Starts when you sign in, if you like.** Tick **Start when I sign in** in the sidebar and it starts quietly in the background each time.
 
 ## Set it up
 
@@ -106,7 +108,7 @@ Flickr Manager updates itself. When it opens, and every few hours after, it chec
 
 To update by hand instead, choose the version number at the bottom of the sidebar and untick **Install updates automatically**. A button then appears when a new version is out, along with a link to the full download.
 
-The updater replaces the app itself, not the Node.js that comes with it. Downloading the newest installer now and then also brings Node.js's security fixes, and installing over the top keeps your sign-in. Version 1.0.0 doesn't have the updater, and 1.1.0 runs from a script window, so download 1.2.0 or later once by hand to get the installer and the tray icon.
+Updates also keep the Node.js that comes with the app up to date. GitHub checks for Node.js security releases every week and publishes a small patch release when there is one. The app downloads the new Node.js, checks it, swaps it in and restarts. Version 1.0.0 doesn't have the updater, and 1.1.0 runs from a script window, so download 1.2.0 or later once by hand to get the installer and the tray icon.
 
 ## Troubleshooting
 
@@ -119,6 +121,7 @@ The updater replaces the app itself, not the Node.js that comes with it. Downloa
 - **The browser didn't open.** Go to `http://127.0.0.1:8765/` in your browser.
 - **Port in use.** The app tries 8765, then 8766, then any free port. On Windows, **Show log** on the tray icon shows the address it picked.
 - **Signed out after a restart.** Tick **Remember on this computer** when you log in. The saved sign-in only works in the browser you logged in with.
+- **A bulk edit went wrong.** Choose **Undo** when it finishes, or **Backups** at the bottom of the sidebar for an earlier one. Undo puts back titles, descriptions, tags and dates. It can't bring back deleted photos or undo album and visibility changes.
 - **Can't delete photos.** Flickr asks for a separate approval the first time you delete. Your selection is kept while you approve it.
 - **Stats say they're turned off.** View stats need Flickr Pro, and you switch them on from your Stats page on flickr.com. The library charts work without them.
 
@@ -133,6 +136,7 @@ You'll need Node.js 22 or newer. There are no npm dependencies.
 - Run it: `node flickr-server.mjs --open`, or double-click `Start Flickr Manager.cmd` / `Start Flickr Manager.command`.
 - Test it: `node --test test/*.test.mjs`. The tests use a stand-in for Flickr and GitHub, so they need no account or network.
 - Release it: set the version in `version.json`, then push a matching tag such as `v1.3.0`. GitHub Actions runs the tests and builds everything with Node.js bundled. Windows gets the installers and portable ZIPs (`packaging/windows`: a small tray app in C#, and an Inno Setup script). macOS gets `Flickr Manager.app` (`packaging/mac`). It also builds the app-only ZIP and `SHA256SUMS.txt` that the updater installs from. Each build is installed, started, opened a second time and quit on real Windows and Mac machines before it's published. Pull requests that touch the packaging run the same checks without publishing.
+- Node.js updates: every week `.github/workflows/node-update.yml` compares the newest Node.js 24 with the one in the latest release. When there's a newer one, it runs the Release workflow on that release's tag as the next patch version. Each release also carries `Flickr-Manager-runtime-*.zip`, which the updater uses to replace the bundled Node.js. GitHub pauses scheduled workflows in repositories with no activity for 60 days. Run it by hand from the Actions tab to start it again.
 - Change the icon: edit `icon.svg`, then run `python3 packaging/make-icons.py`.
 
 Montserrat is © The Montserrat Project Authors, bundled under the SIL Open Font License (see `montserrat-OFL.txt`).

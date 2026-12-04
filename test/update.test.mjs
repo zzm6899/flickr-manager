@@ -2,7 +2,7 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { startServer, tempDir, makeZip } from './helpers.mjs';
@@ -21,28 +21,46 @@ function appCopy() {
 }
 
 // A release whose app-only ZIP changes app.js and version.json and smuggles in files that must be ignored.
-function release({ tag = 'v9.9.9', checksum, minNode = 22 } = {}) {
+function release({ tag = 'v9.9.9', checksum, minNode = 22, node, runtime, runtimeChecksum } = {}) {
   const dir = tempDir();
   const files = new Map(appFiles.map(file => [`Flickr Manager/${file}`, readFileSync(join(root, file))]));
   files.set('Flickr Manager/app.js', Buffer.from('// updated app\n' + readFileSync(join(root, 'app.js'), 'utf8')));
-  files.set('Flickr Manager/version.json', JSON.stringify({ version: tag.slice(1), minNode }));
+  files.set('Flickr Manager/version.json', JSON.stringify({ version: tag.slice(1), minNode, ...(node ? { node } : {}) }));
   files.set('Flickr Manager/runtime/node', 'not a real runtime');
   files.set('Flickr Manager/../escape.js', 'outside');
   files.set('Flickr Manager/evil.sh', 'rm -rf /');
   const zip = makeZip([...files]);
   writeFileSync(join(dir, 'Flickr-Manager-app-only.zip'), zip);
   const hash = checksum || createHash('sha256').update(zip).digest('hex');
-  writeFileSync(join(dir, 'SHA256SUMS.txt'), `${hash}  Flickr-Manager-app-only.zip\n${'0'.repeat(64)}  Flickr-Manager-Windows-x64.zip\n`);
+  let sums = `${hash}  Flickr-Manager-app-only.zip\n${'0'.repeat(64)}  Flickr-Manager-Windows-x64.zip\n`;
   const asset = name => ({ name, size: 1, browser_download_url: `https://github.com/zzm6899/flickr-manager/releases/download/${tag}/${name}` });
+  const assets = [asset('Flickr-Manager-app-only.zip'), asset('SHA256SUMS.txt'), asset('Flickr-Manager-Windows-x64.zip')];
+  if (runtime) {
+    const runtimeZip = makeZip([['runtime/node', runtime], ['runtime/NODE-LICENSE.txt', 'Node.js licence']]);
+    writeFileSync(join(dir, runtimeName), runtimeZip);
+    sums += `${runtimeChecksum || createHash('sha256').update(runtimeZip).digest('hex')}  ${runtimeName}\n`;
+    assets.push(asset(runtimeName));
+  }
+  writeFileSync(join(dir, 'SHA256SUMS.txt'), sums);
   writeFileSync(join(dir, 'release.json'), JSON.stringify({
-    tag_name: tag, body: 'Bulk rename and more.', html_url: `https://github.com/zzm6899/flickr-manager/releases/tag/${tag}`,
-    assets: [asset('Flickr-Manager-app-only.zip'), asset('SHA256SUMS.txt'), asset('Flickr-Manager-Windows-x64.zip')],
+    tag_name: tag, body: 'Bulk rename and more.', html_url: `https://github.com/zzm6899/flickr-manager/releases/tag/${tag}`, assets,
   }));
   return dir;
 }
 
-async function start(appDir, releaseDir) {
-  const server = await startServer({ appDir, env: { MOCK_RELEASE_DIR: releaseDir } });
+const runtimeName = `Flickr-Manager-runtime-Linux-${process.arch === 'arm64' ? 'ARM64' : 'x64'}.zip`;
+const fakeNode = version => `#!/bin/sh\necho v${version}\n`;
+
+// A copy of the app with its own "bundled" Node.js in runtime/, like the downloads.
+function appWithRuntime() {
+  const dir = appCopy();
+  mkdirSync(join(dir, 'runtime'));
+  copyFileSync(process.execPath, join(dir, 'runtime', 'node'));
+  return dir;
+}
+
+async function start(appDir, releaseDir, options = {}) {
+  const server = await startServer({ appDir, env: { MOCK_RELEASE_DIR: releaseDir }, ...options });
   servers.push(server);
   return server;
 }
@@ -117,6 +135,51 @@ test('an installed app copy without launch scripts does not get them from an upd
   assert.match(readFileSync(join(appDir, 'app.js'), 'utf8'), /^\/\/ updated app/);
   for (const file of scripts) assert.equal(existsSync(join(appDir, file)), false, file);
   assert.ok(existsSync(join(appDir, 'flickr-credentials.ps1')), 'core files are still kept up to date');
+});
+
+test('an update can bring a newer Node.js for the bundled runtime', async () => {
+  const appDir = appWithRuntime();
+  const node = join(appDir, 'runtime', 'node');
+  const size = statSync(node).size;
+  const server = await start(appDir, release({ node: '99.0.0', runtime: fakeNode('99.0.0') }), { node });
+  const status = await (await server.request('/api/status')).json();
+  assert.equal(status.node, process.versions.node);
+  const installed = await (await server.request('/api/update', { body: {} })).json();
+  assert.equal(installed.runtime, '99.0.0');
+  assert.equal(await server.exited, 75);
+  assert.equal(readFileSync(node, 'utf8'), fakeNode('99.0.0'), 'the new runtime is in place');
+  assert.equal(statSync(`${node}.old`).size, size, 'the previous one is kept until the next start');
+  assert.equal(readFileSync(join(appDir, 'runtime', 'NODE-LICENSE.txt'), 'utf8'), 'Node.js licence');
+  assert.equal(existsSync(`${node}.new`), false);
+  assert.match(server.output, /Installed Node\.js 99\.0\.0/);
+});
+
+test('a runtime that reports the wrong version, or fails its checksum, is not swapped in', async () => {
+  for (const [options, reason] of [
+    [{ runtime: fakeNode('98.0.0') }, /reported v98\.0\.0 instead of v99\.0\.0/],
+    [{ runtime: fakeNode('99.0.0'), runtimeChecksum: 'f'.repeat(64) }, /didn’t match its checksum/],
+  ]) {
+    const appDir = appWithRuntime();
+    const node = join(appDir, 'runtime', 'node');
+    const server = await start(appDir, release({ node: '99.0.0', ...options }), { node });
+    const installed = await (await server.request('/api/update', { body: {} })).json();
+    assert.equal(installed.ok, true, 'the app update itself still goes ahead');
+    assert.equal(installed.runtime, undefined);
+    assert.equal(await server.exited, 75);
+    assert.equal(statSync(node).size, statSync(process.execPath).size, 'the old runtime is untouched');
+    assert.equal(existsSync(`${node}.new`), false);
+    assert.equal(existsSync(`${node}.old`), false);
+    assert.match(server.output, reason);
+  }
+});
+
+test('a Node.js installed separately is never replaced', async () => {
+  const appDir = appCopy();
+  const server = await start(appDir, release({ node: '99.0.0', runtime: fakeNode('99.0.0') }));
+  const installed = await (await server.request('/api/update', { body: {} })).json();
+  assert.equal(installed.runtime, undefined);
+  assert.equal(await server.exited, 75);
+  assert.equal(existsSync(join(appDir, 'runtime')), false);
 });
 
 test('the update check works offline without breaking the app', async () => {

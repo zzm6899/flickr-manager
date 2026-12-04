@@ -1,0 +1,60 @@
+name: Node.js updates
+
+# Once a week, checks whether a newer Node.js 24 is out than the one bundled in the latest release.
+# If so, it publishes a patch release (for example 1.3.0 → 1.3.1) built from that release's code,
+# so only Node.js changes. Installed copies then pick it up through the in-app updater, which
+# also replaces their bundled Node.js. Unreleased work on main is never included.
+on:
+  schedule:
+    - cron: '17 20 * * 1' # Tuesdays, early morning in Sydney
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: write
+
+concurrency: node-update
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      NODE_MAJOR: '24'
+    steps:
+      - name: Compare Node.js versions
+        id: compare
+        run: |
+          set -euo pipefail
+          newest=$(curl -fsSL https://nodejs.org/dist/index.json | jq -r --arg major "v${NODE_MAJOR}." '[.[] | select(.version | startswith($major))][0].version')
+          newest=${newest#v}
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest")
+          tag=$(jq -r .tag_name <<< "$release")
+          url=$(jq -r '.assets[] | select(.name == "Flickr-Manager-app-only.zip") | .browser_download_url' <<< "$release")
+          curl -fsSL "$url" -o app-only.zip
+          bundled=$(unzip -p app-only.zip 'Flickr Manager/version.json' | jq -r '.node // empty')
+          echo "Latest release $tag bundles Node.js ${bundled:-(not recorded)}; the newest Node.js $NODE_MAJOR is $newest."
+          if [ -z "$bundled" ]; then
+            echo "That release doesn't record its Node.js version, so there's nothing to compare."
+            exit 0
+          fi
+          if [ "$(printf '%s\n%s\n' "$bundled" "$newest" | sort -V | tail -n1)" = "$bundled" ]; then
+            echo 'Already up to date.'
+            exit 0
+          fi
+          IFS=. read -r major minor patch <<< "${tag#v}"
+          next="v${major}.${minor}.$((patch + 1))"
+          if gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$next" >/dev/null 2>&1; then
+            echo "$next already exists; a newer release must be on its way."
+            exit 0
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "next=$next" >> "$GITHUB_OUTPUT"
+          echo "Publishing $next: $tag's code with Node.js $newest."
+
+      - name: Publish the patch release
+        if: steps.compare.outputs.next
+        env:
+          TAG: ${{ steps.compare.outputs.tag }}
+          NEXT: ${{ steps.compare.outputs.next }}
+        run: gh workflow run release.yml -R "$GITHUB_REPOSITORY" --ref "$TAG" -f tag="$NEXT" -f publish=true

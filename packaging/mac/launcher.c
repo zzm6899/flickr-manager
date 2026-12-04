@@ -19,7 +19,7 @@ static int fail(const char *message) {
   return 1;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
   char exe[PATH_MAX], contents[PATH_MAX], node[PATH_MAX], script[PATH_MAX];
   uint32_t size = sizeof exe;
   if (_NSGetExecutablePath(exe, &size) != 0 || !realpath(exe, contents)) {
@@ -36,6 +36,12 @@ int main(void) {
   if (access(node, X_OK) != 0 || access(script, R_OK) != 0) {
     return fail("Part of the app is missing. Download Flickr Manager again.");
   }
-  execl(node, node, script, (char *)NULL);
+  // Pass on any arguments, such as --background when it starts at sign-in.
+  char *args[argc + 2];
+  args[0] = node;
+  args[1] = script;
+  for (int i = 1; i < argc; i++) args[i + 1] = argv[i];
+  args[argc + 1] = NULL;
+  execv(node, args);
   return fail("The Node.js runtime inside the app couldn’t be started. Download Flickr Manager again.");
 }

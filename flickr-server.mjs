@@ -1,11 +1,12 @@
 import http from 'node:http';
 import { execFile, spawn } from 'node:child_process';
-import { readFile, writeFile, rename, copyFile, mkdir, stat, chmod, rm } from 'node:fs/promises';
+import { promisify } from 'node:util';
+import { readFile, readdir, writeFile, rename, copyFile, mkdir, stat, chmod, rm } from 'node:fs/promises';
 import { existsSync, readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs';
 import { inflateRawSync } from 'node:zlib';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { homedir } from 'node:os';
-import { join } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const preferredPort = Number(process.env.PORT || 8765);
@@ -857,6 +858,67 @@ async function organize(body, session) {
   return { done: ids.length - errors.length, errors };
 }
 
+// Bulk edits and tag changes first save the titles, descriptions, tags and dates they're about
+// to change, so they can be undone. Backups stay on this computer, newest 50 per Flickr account.
+const backupDir = join(dataDir, 'backups');
+const backupLimit = 50;
+const validBackupId = value => typeof value === 'string' && /^\d{8}-\d{9}-[0-9a-f]{6}$/.test(value);
+let lastBackup = 0;
+const backupOwner = session => createHash('sha256').update(session.userId).digest('hex').slice(0, 12);
+
+function backupPhoto(photo) {
+  if (!photo || typeof photo !== 'object' || Array.isArray(photo)) throw fail('Each backed-up photo must be an object.');
+  const tags = Array.isArray(photo.tags) ? photo.tags : [];
+  if (tags.length > 100 || !tags.every(tag => typeof tag === 'string' && tag.length <= 200)) throw fail('A backed-up photo has too many tags.');
+  if (typeof photo.taken !== 'string' || (photo.taken && !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(photo.taken))) throw fail('A backed-up date taken is not valid.');
+  return {
+    id: requireId(photo.id), title: textField(photo.title, 'Title', 300), description: textField(photo.description, 'Description', 10000),
+    tags, taken: photo.taken,
+  };
+}
+
+async function backupFiles(session) {
+  const owner = backupOwner(session);
+  const names = await readdir(backupDir).catch(() => []);
+  return names.filter(name => name.startsWith(`${owner}-`) && name.endsWith('.json')).sort().reverse();
+}
+
+async function saveBackup(body, session) {
+  const label = textField(body.label, 'Label', 200).trim() || 'Bulk edit';
+  if (!Array.isArray(body.photos) || body.photos.length < 1 || body.photos.length > 20000) throw fail('Back up between 1 and 20,000 photos.');
+  const photos = body.photos.map(backupPhoto);
+  // Ids sort in the order the backups were made, even several in the same millisecond.
+  lastBackup = Math.max(Date.now(), lastBackup + 1);
+  const now = new Date(lastBackup);
+  const id = `${now.toISOString().slice(0, 23).replace(/[-:.]/g, '').replace('T', '-')}-${randomBytes(3).toString('hex')}`;
+  await mkdir(backupDir, { recursive: true });
+  const file = join(backupDir, `${backupOwner(session)}-${id}.json`);
+  await writeFile(`${file}.tmp`, JSON.stringify({ id, label, created: now.getTime(), count: photos.length, photos }));
+  await rename(`${file}.tmp`, file);
+  for (const old of (await backupFiles(session)).slice(backupLimit)) await rm(join(backupDir, old), { force: true }).catch(() => {});
+  return { id };
+}
+
+async function readBackup(id, session) {
+  if (!validBackupId(id)) throw fail('That backup was not found.', 404);
+  try {
+    return JSON.parse(await readFile(join(backupDir, `${backupOwner(session)}-${id}.json`), 'utf8'));
+  } catch {
+    throw fail('That backup was not found.', 404);
+  }
+}
+
+async function listBackups(session) {
+  const backups = [];
+  for (const name of await backupFiles(session)) {
+    try {
+      const { id, label, created, count } = JSON.parse(await readFile(join(backupDir, name), 'utf8'));
+      backups.push({ id, label, created, count });
+    } catch {}
+  }
+  return backups;
+}
+
 async function postedSince(id, since, session) {
   try {
     const { photo } = await flickr('flickr.photos.getInfo', { photo_id: id }, session);
@@ -968,6 +1030,59 @@ const platformAssets = () => {
   const setup = `Flickr-Manager-Setup-Windows-${arch}.exe`, zip = `Flickr-Manager-Windows-${arch}.zip`;
   return launcher === 'windows-app' ? [setup, zip] : [zip, setup];
 };
+// The Node.js that ships with the app sits in a "runtime" folder beside the app files (Windows,
+// and copies started from the scripts) or beside the app folder (the Mac app's copy in
+// Application Support). Only that copy is ever replaced; a Node.js installed separately is left alone.
+const runtimeDir = [join(appDir, 'runtime'), join(appDir, '..', 'runtime')].map(dir => resolve(dir))
+  .find(dir => dir === resolve(dirname(process.execPath))) || '';
+const runtimeAsset = () => {
+  const arch = process.arch === 'arm64' ? 'ARM64' : 'x64';
+  const label = isMac ? (process.arch === 'arm64' ? 'macOS-Apple-Silicon' : 'macOS-Intel') : isWindows ? `Windows-${arch}` : `Linux-${arch}`;
+  return `Flickr-Manager-runtime-${label}.zip`;
+};
+const checksumFor = (sums, name) => sums.toString('utf8').split(/\r?\n/).map(line => line.trim().split(/\s+\*?/))
+  .find(([, file]) => file === name)?.[0]?.toLowerCase();
+
+// The previous runtime is kept as node.old until the next start, when it's no longer running.
+if (runtimeDir) {
+  const old = join(runtimeDir, `${basename(process.execPath)}.old`);
+  if (existsSync(old)) rm(old, { force: true }).catch(() => {});
+}
+
+// Downloads the release's Node.js for this computer, checks it runs and reports the right
+// version, then swaps it in. The running copy is renamed (Windows allows that) and the new one
+// starts after the restart.
+async function installRuntime(asset, sums, wanted) {
+  const zip = await github(asset.browser_download_url, 160 * 1024 * 1024);
+  const expected = checksumFor(sums, asset.name);
+  if (!expected || createHash('sha256').update(zip).digest('hex') !== expected) throw fail('the download didn’t match its checksum');
+  const exe = basename(process.execPath);
+  const entries = new Map([...readZip(zip, 256 * 1024 * 1024)].map(([name, data]) => [name.replace(/^.*?runtime\//, ''), data]));
+  const binary = entries.get(exe);
+  if (!binary) throw fail('the download has no Node.js for this computer');
+  const current = join(runtimeDir, exe), fresh = `${current}.new`, old = `${current}.old`;
+  await rm(fresh, { force: true });
+  await writeFile(fresh, binary, { mode: 0o755 });
+  await chmod(fresh, 0o755);
+  try {
+    const { stdout } = await promisify(execFile)(fresh, ['--version'], { timeout: 60000, windowsHide: true });
+    if (stdout.trim() !== `v${wanted}`) throw fail(`it reported ${stdout.trim() || 'nothing'} instead of v${wanted}`);
+  } catch (error) {
+    await rm(fresh, { force: true }).catch(() => {});
+    throw error.status ? error : fail(`it wouldn’t run on this computer (${error.code || error.message})`);
+  }
+  await rm(old, { force: true }).catch(() => {});
+  await rename(current, old);
+  try {
+    await rename(fresh, current);
+  } catch (error) {
+    await rename(old, current).catch(() => {});
+    throw error;
+  }
+  if (entries.has('NODE-LICENSE.txt')) await writeFile(join(runtimeDir, 'NODE-LICENSE.txt'), entries.get('NODE-LICENSE.txt')).catch(() => {});
+  return wanted;
+}
+
 const sourceCheckout = () => existsSync(join(appDir, '.git'));
 
 async function latestRelease(force) {
@@ -999,7 +1114,7 @@ async function updateStatus(force) {
 }
 
 // Reads a ZIP (stored or deflated entries) into a map of file name -> contents.
-function readZip(buffer) {
+function readZip(buffer, maxSize = 16 * 1024 * 1024) {
   let end = -1;
   for (let i = buffer.length - 22; i >= Math.max(0, buffer.length - 65557); i--) {
     if (buffer.readUInt32LE(i) === 0x06054b50) { end = i; break; }
@@ -1020,7 +1135,7 @@ function readZip(buffer) {
     if (buffer.readUInt32LE(local) !== 0x04034b50) throw fail('The update file is damaged.', 502);
     const start = local + 30 + buffer.readUInt16LE(local + 26) + buffer.readUInt16LE(local + 28);
     const raw = buffer.subarray(start, start + packed);
-    const data = method === 0 ? raw : method === 8 ? inflateRawSync(raw, { maxOutputLength: 16 * 1024 * 1024 }) : null;
+    const data = method === 0 ? raw : method === 8 ? inflateRawSync(raw, { maxOutputLength: maxSize }) : null;
     if (!data || data.length !== size) throw fail('The update file uses a format this version can’t read.', 502);
     entries.set(name, data);
   }
@@ -1043,8 +1158,7 @@ async function installUpdate() {
       github(asset(updateAsset).browser_download_url, 20 * 1024 * 1024),
       github(asset('SHA256SUMS.txt').browser_download_url, 64 * 1024),
     ]);
-    const expected = sums.toString('utf8').split(/\r?\n/).map(line => line.trim().split(/\s+\*?/))
-      .find(([, name]) => name === updateAsset)?.[0]?.toLowerCase();
+    const expected = checksumFor(sums, updateAsset);
     if (!expected || createHash('sha256').update(zip).digest('hex') !== expected) {
       throw fail('The update download didn’t match its checksum, so nothing was changed.', 502);
     }
@@ -1076,8 +1190,20 @@ async function installUpdate() {
       await rename(temp, target);
       replaced.push({ file, existed: Boolean(current) });
     }
+    // A newer Node.js, if the release brings one. If that fails the app update still stands.
+    let runtime = '';
+    const wantedNode = String(JSON.parse(incoming.get('version.json').toString('utf8')).node || '');
+    const runtimeFile = asset(runtimeAsset());
+    if (runtimeDir && /^\d+\.\d+\.\d+$/.test(wantedNode) && newerVersion(wantedNode, process.versions.node) && runtimeFile) {
+      try {
+        runtime = await installRuntime(runtimeFile, sums, wantedNode);
+        log(`Installed Node.js ${runtime} (was ${process.versions.node}).`);
+      } catch (error) {
+        log(`Kept Node.js ${process.versions.node}: Node.js ${wantedNode} couldn’t be installed because ${error.message}.`);
+      }
+    }
     log(`Installed version ${version} (${replaced.length} files changed). Restarting…`);
-    return { ok: true, version, changed: replaced.length };
+    return { ok: true, version, changed: replaced.length, ...(runtime ? { runtime } : {}) };
   } catch (error) {
     for (const { file, existed } of replaced.reverse()) {
       try {
@@ -1193,6 +1319,7 @@ async function handle(req, res) {
       dateEdit: true,
       stats: true,
       version: appVersion,
+      node: process.versions.node,
       name: session?.name || '',
       canDelete: session?.perms === 'delete',
       notice,
@@ -1290,12 +1417,21 @@ async function handle(req, res) {
     const counted = credentials ? usageFor(credentials) : { used: 0, remaining: hourlyLimit };
     return reply(res, 200, { used: counted.used, remaining: counted.remaining, limit: hourlyLimit, resumeIn: credentials ? usageWait(credentials, need) : 0 });
   }
+  if (method === 'GET' && path === '/api/startup') return reply(res, 200, { supported: startupSupported(), enabled: await startupEnabled() });
+  if (method === 'POST' && path === '/api/startup') {
+    const body = await json(req);
+    if (typeof body.enabled !== 'boolean') throw fail('Choose whether to start at sign-in.');
+    try { await setStartup(body.enabled); }
+    catch (error) { throw error.status ? error : fail(`Couldn’t change the sign-in setting: ${error.message}`, 500); }
+    const enabled = await startupEnabled();
+    log(enabled ? 'Flickr Manager will start when you sign in.' : 'Flickr Manager won’t start when you sign in.');
+    return reply(res, 200, { supported: true, enabled });
+  }
   if (method === 'POST' && path === '/api/quit') {
     await json(req);
     log('Flickr Manager stopped from the app.');
     reply(res, 200, { ok: true });
-    setTimeout(() => server.close(() => process.exit(0)), 200).unref?.();
-    setTimeout(() => process.exit(0), 3000);
+    stopServer(0, 200);
     return;
   }
   if (method === 'GET' && path === '/api/update') return reply(res, 200, await updateStatus(url.searchParams.get('force') === '1'));
@@ -1303,8 +1439,7 @@ async function handle(req, res) {
     await json(req);
     const result = await installUpdate();
     reply(res, 200, { ...result, restarting: true });
-    setTimeout(() => server.close(() => process.exit(restartCode)), 300).unref?.();
-    setTimeout(() => process.exit(restartCode), 3000);
+    stopServer(restartCode, 300);
     return;
   }
   if (path.startsWith('/api/') && !session) throw fail('Log in to Flickr first.', 401);
@@ -1351,6 +1486,14 @@ async function handle(req, res) {
     return reply(res, 200, result);
   }
   if (method === 'POST' && path === '/api/upload') return reply(res, 200, await uploadPhoto(req, session));
+  if (method === 'GET' && path === '/api/backups') return reply(res, 200, { backups: await listBackups(session) });
+  if (method === 'POST' && path === '/api/backups') return reply(res, 200, await saveBackup(await json(req, 64 * 1024 * 1024), session));
+  if (method === 'GET' && path.startsWith('/api/backups/')) {
+    const backup = await readBackup(decodeURIComponent(path.slice('/api/backups/'.length)), session);
+    if (url.searchParams.get('download') !== '1') return reply(res, 200, backup);
+    const name = `Flickr Manager backup ${backup.id.slice(0, 8)} ${backup.label}`.replace(/[^\w .-]+/g, '').slice(0, 120).trim();
+    return reply(res, 200, backup, { 'Content-Disposition': `attachment; filename="${name}.json"` });
+  }
   throw fail('This page was not found.', 404);
 }
 
@@ -1367,6 +1510,71 @@ const server = http.createServer(async (req, res) => {
     if (!res.headersSent) reply(res, status, { error: error.message });
   }
 });
+
+// Start when I sign in: the Windows app adds itself to the current user's Run key, and the Mac app
+// adds a LaunchAgent. Both start it with --background, so it doesn't open the browser at sign-in.
+const appExe = process.env.FLICKR_MANAGER_EXE || '';
+const appBundle = process.env.FLICKR_MANAGER_APP || '';
+const runKey = 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run';
+const agentLabel = 'io.github.zzm6899.flickr-manager';
+const agentFile = () => join(homedir(), 'Library', 'LaunchAgents', `${agentLabel}.plist`);
+const startupSupported = () => (isWindows && launcher === 'windows-app' && /\.exe$/i.test(appExe)) ||
+  (isMac && launcher === 'mac-app' && /\.app$/.test(appBundle));
+const reg = args => promisify(execFile)(join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe'), args, { timeout: 10000, windowsHide: true });
+const xml = value => value.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+
+async function startupEnabled() {
+  if (!startupSupported()) return false;
+  if (isWindows) {
+    try {
+      const { stdout } = await reg(['query', runKey, '/v', 'Flickr Manager']);
+      return stdout.toLowerCase().includes(appExe.toLowerCase());
+    } catch { return false; }
+  }
+  try { return readFileSync(agentFile(), 'utf8').includes(xml(appBundle)); } catch { return false; }
+}
+
+async function setStartup(enabled) {
+  if (!startupSupported()) throw fail('Starting at sign-in works in the installed Windows app and the Mac app.', 409);
+  if (isWindows) {
+    if (enabled) await reg(['add', runKey, '/v', 'Flickr Manager', '/t', 'REG_SZ', '/d', `"${appExe}" --background`, '/f']);
+    else await reg(['delete', runKey, '/v', 'Flickr Manager', '/f']).catch(() => {});
+    return;
+  }
+  if (!enabled) return rm(agentFile(), { force: true });
+  await mkdir(dirname(agentFile()), { recursive: true });
+  await writeFile(agentFile(), `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>${agentLabel}</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/open</string>
+    <string>-g</string>
+    <string>-j</string>
+    <string>-a</string>
+    <string>${xml(appBundle)}</string>
+    <string>--args</string>
+    <string>--background</string>
+  </array>
+  <key>RunAtLoad</key>
+  <true/>
+</dict>
+</plist>
+`);
+}
+
+// Stops once the reply has gone out. The browser's open connections are closed rather than
+// waited for, so Quit and update restarts are immediate.
+function stopServer(code, delay) {
+  setTimeout(() => {
+    server.close(() => process.exit(code));
+    server.closeAllConnections?.();
+  }, delay).unref?.();
+  setTimeout(() => process.exit(code), 3000);
+}
 
 function openBrowser(url) {
   if (process.env.FLICKR_MANAGER_NO_OPEN === '1') return;
