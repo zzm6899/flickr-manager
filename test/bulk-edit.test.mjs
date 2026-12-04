@@ -147,7 +147,11 @@ test('flags suspicious dates and duplicate uploads', () => {
   assert.equal(dateProblem({ taken: '2026-11-20 10:00:00', uploaded: Date.UTC(2026, 10, 1) / 1000 }, now), 'Taken after it was uploaded');
   assert.equal(dateProblem({ taken: '2026-11-01 10:00:00', takenUnknown: true }, now), 'No date taken');
   assert.equal(dateProblem({ taken: '2026-11-01 10:00:00', uploaded: Date.UTC(2026, 10, 2) / 1000 }, now), '');
-  assert.equal(attention.dateIssue({ taken: '' }), true);
+  // A missing date is its own check, separate from dates that look wrong.
+  assert.equal(attention.noDate({ taken: '' }), true);
+  assert.equal(attention.dateIssue({ taken: '' }), false);
+  assert.equal(attention.noDate({ taken: '1970-01-01 00:00:12' }), false);
+  assert.equal(attention.dateIssue({ taken: '1970-01-01 00:00:12' }), true);
   const ids = duplicateIds([
     { id: '1', title: 'Sunset', taken: '2026-11-01 18:00:00' }, { id: '2', title: 'sunset ', taken: '2026-11-01 18:00:00' },
     { id: '3', title: 'Sunset', taken: '2026-11-02 18:00:00' }, { id: '4', title: '', taken: '2026-11-01 18:00:00' },
@@ -183,3 +187,30 @@ test('search understands words, phrases, fields, exclusions, dates and number ra
   assert.deepEqual(find('-zmo-001..zmo-010'), ['3', '4', '5']);
   assert.deepEqual(find('10:30'), ['5'], 'unknown prefixes are plain words');
 });
+
+test('finds dates in camera and phone filenames', () => {
+  const { dateFromName } = globalThis.FlickrBulk;
+  const cases = {
+    'IMG_20231104_103000.jpg': '2023-11-04 10:30:00', 'PXL_20231104_103000123.jpg': '2023-11-04 10:30:00',
+    '2023-11-04 10.30.00.jpg': '2023-11-04 10:30:00', 'Screenshot 2023-11-04 at 10.30.00': '2023-11-04 10:30:00',
+    'IMG-20231104-WA0001.jpg': '2023-11-04 00:00:00', '20231104_103000': '2023-11-04 10:30:00',
+    'DSC_1234.JPG': '', 'ZMO-001': '', '20231332': '', 'IMG_2023110': '', 'Photo 2019-02-30': '', 'Order 120231104': '',
+  };
+  for (const [name, expected] of Object.entries(cases)) assert.equal(dateFromName(name), expected, name);
+});
+
+test('dates can come from the title or the upload time', () => {
+  const { planDates } = globalThis.FlickrBulk;
+  const photos = [
+    { id: '1', title: 'IMG_20231104_103000.jpg', taken: '2026-11-20 10:00:00', takenUnknown: true, uploaded: 1795600000 },
+    { id: '2', title: 'Sunset', taken: '2026-11-20 10:00:00', takenUnknown: true, uploaded: 1795600000 },
+  ];
+  const named = planDates(photos, { mode: 'filename' }, Date.UTC(2026, 11, 4));
+  assert.deepEqual(named.rows.map(row => [row.to, row.error, row.changed]), [['2023-11-04 10:30:00', '', true], ['', 'No date in the title', false]]);
+  const uploaded = planDates(photos, { mode: 'uploaded' }, Date.UTC(2026, 11, 4));
+  const local = new Date(1795600000 * 1000);
+  const expected = `${local.getFullYear()}-${String(local.getMonth() + 1).padStart(2, '0')}-${String(local.getDate()).padStart(2, '0')} ` +
+    `${String(local.getHours()).padStart(2, '0')}:${String(local.getMinutes()).padStart(2, '0')}:${String(local.getSeconds()).padStart(2, '0')}`;
+  assert.deepEqual(uploaded.rows.map(row => [row.to, row.changed]), [[expected, true], [expected, true]]);
+});
+

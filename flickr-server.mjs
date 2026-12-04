@@ -41,7 +41,19 @@ const uploadUrl = 'https://up.flickr.com/services/upload/';
 const pendingTokens = new Map();
 const sessions = new Map();
 const reorderingAlbums = new Set();
-const extras = 'url_sq,url_t,url_m,url_z,url_l,date_upload,date_taken,media,description,tags,views';
+// Licence names hardly ever change, so they're fetched once per run. Stats fall back to numbers without them.
+let licences = null;
+async function licenceNames(session) {
+  if (licences) return licences;
+  try {
+    const data = await flickr('flickr.photos.licenses.getInfo', {}, session);
+    licences = Object.fromEntries(asArray(data.licenses?.license).map(item => [String(item.id), plain(item.name)]));
+    return licences;
+  } catch { return {}; }
+}
+
+// license, geo and the fave and comment counts feed the Stats page. Flickr leaves out any it doesn't send back.
+const extras = 'url_sq,url_t,url_m,url_z,url_l,date_upload,date_taken,media,description,tags,views,license,geo,count_faves,count_comments';
 const uploadLimit = 100 * 1024 * 1024;
 const deviceCookieAge = 365 * 24 * 60 * 60;
 
@@ -1482,10 +1494,11 @@ async function handle(req, res) {
     return reply(res, 200, { ok: true }, { 'Set-Cookie': [cookie('flickr_session', '', 0), clearDevice()] });
   }
   if (method === 'GET' && path === '/api/library') {
-    const [sets, unfiled, photos] = await Promise.all([
+    const [sets, unfiled, photos, licenses] = await Promise.all([
       pages('flickr.photosets.getList', { user_id: session.userId }, session, 'photosets', 'photoset'),
       pages('flickr.photos.getNotInSet', { extras }, session, 'photos', 'photo'),
       pages('flickr.people.getPhotos', { user_id: session.userId, extras }, session, 'photos', 'photo'),
+      licenceNames(session),
     ]);
     const albums = sets.map(album => ({
       ...album,
@@ -1493,7 +1506,7 @@ async function handle(req, res) {
       description: plain(album.description),
       url: `https://www.flickr.com/photos/${encode(session.userId)}/albums/${encode(album.id)}/`,
     }));
-    return reply(res, 200, { albums, unfiled, photos });
+    return reply(res, 200, { albums, unfiled, photos, licenses });
   }
   if (method === 'GET' && path === '/api/album') {
     const photoset_id = requireId(url.searchParams.get('id'));

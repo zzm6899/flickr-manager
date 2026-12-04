@@ -232,9 +232,29 @@
   }
 
   // Shifts every date by the same amount (a wrong camera clock) or sets one date for all.
+  // A date in a camera or phone filename: IMG_20231104_103000, PXL_20231104_103000123,
+  // 2023-11-04 10.30.00, "Screenshot 2023-11-04 at 10.30.00", IMG-20231104-WA0001 (date only).
+  const compactName = /(?<!\d)(19[89]\d|20\d\d)(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?:[ _T-]?([01]\d|2[0-3])([0-5]\d)([0-5]\d)\d{0,3}(?!\d)|(?!\d))/;
+  const spacedName = /(?<!\d)(19[89]\d|20\d\d)[-_.](0[1-9]|1[0-2])[-_.](0[1-9]|[12]\d|3[01])(?:(?:[ _T-]|\s+at\s+)([01]\d|2[0-3])[.:_-]([0-5]\d)(?:[.:_-]([0-5]\d))?)?(?!\d)/i;
+  function dateFromName(name) {
+    const text = String(name ?? '');
+    const match = spacedName.exec(text) || compactName.exec(text);
+    if (!match) return '';
+    const [, year, month, day, hour = '00', minute = '00', second = '00'] = match;
+    const value = `${year}-${month}-${day} ${hour}:${minute}:${second ?? '00'}`;
+    return parseTaken(value) ? value : '';
+  }
+
+  // The upload time, as wall-clock time on this computer (dates taken have no time zone).
+  function uploadedAsTaken(uploaded) {
+    const date = new Date(uploaded * 1000);
+    return new Date(Date.UTC(date.getFullYear(), date.getMonth(), date.getDate(), date.getHours(), date.getMinutes(), date.getSeconds()));
+  }
+
   function planDates(photos, spec, now = Date.now()) {
     const warnings = [];
-    const shift = spec.mode !== 'set';
+    const fromName = spec.mode === 'filename', fromUpload = spec.mode === 'uploaded';
+    const shift = !['set', 'filename', 'uploaded'].includes(spec.mode);
     const sign = Number(spec.direction) < 0 ? -1 : 1;
     const minutes = sign * ((Number(spec.days) || 0) * 1440 + (Number(spec.hours) || 0) * 60 + (Number(spec.minutes) || 0));
     const target = shift ? null : parseTaken(spec.when);
@@ -244,7 +264,14 @@
       const from = photo.takenUnknown ? '' : String(photo.taken ?? '');
       const current = parseTaken(from);
       let next = null, error = '';
-      if (shift) {
+      if (fromName) {
+        const found = dateFromName(photo.rawTitle ?? photo.title);
+        if (found) next = parseTaken(found);
+        else error = 'No date in the title';
+      } else if (fromUpload) {
+        if (photo.uploaded) next = uploadedAsTaken(photo.uploaded);
+        else error = 'No upload date';
+      } else if (shift) {
         if (!current) error = 'No date taken to move.';
         else next = new Date(current.getTime() + minutes * 60000);
       } else if (target) {
@@ -280,7 +307,10 @@
     }
     return new Set([...groups.values()].filter(ids => ids.length > 1).flat());
   }
-  attention.dateIssue = photo => Boolean(dateProblem(photo));
+  // "No date taken" is its own check: Flickr knows the photo has no date (often an export that
+  // dropped the camera data), which is different from a date that looks wrong.
+  attention.noDate = photo => dateProblem(photo) === 'No date taken';
+  attention.dateIssue = photo => !['', 'No date taken'].includes(dateProblem(photo));
 
   // Search syntax:
   //   sunset bondi        every word must appear in the title, description or tags
@@ -341,7 +371,7 @@
 
   root.FlickrBulk = {
     parseSearch, matchesSearch,
-    parseTaken, formatTaken, planDates, dateProblem, duplicateIds,
+    parseTaken, formatTaken, planDates, dateProblem, duplicateIds, dateFromName,
     naturalCompare, lastNumber, suggestPattern, sortPhotos, fillTokens, planRename, planDescriptions,
     parseTagInput, buildEdits, titleLimit, descriptionLimit, oneEditApart, similarTagGroups, attention,
   };
