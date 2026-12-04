@@ -717,7 +717,7 @@ const editCalls = edit => ('title' in edit || 'description' in edit ? 1 : 0) + (
 // out of it. Both are remembered in this browser.
 const healthKey = 'flickrManager.health';
 const healthNames = {noDescription:'No description', noTags:'No tags', untitled:'No title', camera:'Camera filenames',
-  noDate:'No date taken', dateIssue:'Dates that look wrong', duplicates:'Possible duplicates', unfiled:'Not in an album'};
+  noDate:'No date taken', dateIssue:'Dates that look wrong', duplicates:'Possible duplicates', sameName:'Same name as another photo', unfiled:'Not in an album'};
 function healthPrefs() {
   try {
     const saved = JSON.parse(localStorage.getItem(healthKey) || '{}');
@@ -727,8 +727,9 @@ function healthPrefs() {
 function saveHealthPrefs(prefs) { try { localStorage.setItem(healthKey, JSON.stringify(prefs)); } catch {} }
 function healthChecks(photos) {
   const dupes = Bulk.duplicateIds(photos);
+  const names = Bulk.sameNameIds(photos);
   const {fine} = healthPrefs();
-  const all = {...Bulk.attention, duplicates: photo => dupes.has(photo.id), unfiled: photo => state.unfiled.has(photo.id)};
+  const all = {...Bulk.attention, duplicates: photo => dupes.has(photo.id), sameName: photo => names.has(photo.id), unfiled: photo => state.unfiled.has(photo.id)};
   return Object.fromEntries(Object.entries(all).map(([key, check]) => {
     const ok = new Set(fine[key] || []);
     return [key, photo => !ok.has(photo.id) && check(photo)];
@@ -1065,19 +1066,25 @@ const findFields = prefix => `<label>Find<input name="${prefix}find" autocomplet
   <div class="row"><label class="remember"><input type="checkbox" name="${prefix}matchCase"> Match case</label>
   <label class="remember"><input type="checkbox" name="${prefix}regex"> Regular expression</label></div>`;
 
-function renamePhotos() {
+function renamePhotos(startMode = 'pattern') {
   if (!bulkReady()) return;
   const photos = selectedPhotos();
+  // Names already used by photos outside the selection, so the preview can flag a clash.
+  const chosen = new Set(photos.map(photo => photo.id));
+  const taken = new Set();
+  for (const photo of state.library.values()) if (!chosen.has(photo.id)) taken.add(Bulk.nameKey(photo.rawTitle ?? photo.title));
+  taken.delete('');
   const suggestion = Bulk.suggestPattern(photos.map(photo => photo.title));
   dialog('Rename ' + count(photos.length) + (photos.length === 1 ? ' photo' : ' photos'), `<div class="bulk-layout">
     <div class="bulk-controls">
-      <div class="segmented" role="radiogroup" aria-label="How to rename">
-        <label><input type="radio" name="mode" value="pattern" checked> Numbered sequence</label>
-        <label><input type="radio" name="mode" value="replace"> Find and replace</label>
+      <div class="segmented three" role="radiogroup" aria-label="How to rename">
+        <label><input type="radio" name="mode" value="pattern" ${startMode === 'pattern' ? 'checked' : ''}> Numbered</label>
+        <label><input type="radio" name="mode" value="affix" ${startMode === 'affix' ? 'checked' : ''}> Add text</label>
+        <label><input type="radio" name="mode" value="replace" ${startMode === 'replace' ? 'checked' : ''}> Find and replace</label>
       </div>
       <fieldset class="bulk-fields" id="renamePattern">
         <label>Name pattern<input name="pattern" value="${esc(suggestion.pattern)}" autocomplete="off" spellcheck="false">
-          <small>{n} is the number, {title} the current title, {date} the date taken. Example: <code>zmo_{n}</code></small></label>
+          <small>{n} is the number, {name} the current title without .jpg, {title} the whole title, {date} the date taken. Example: <code>zmo_{n}</code></small></label>
         <div class="field-row">
           <label>Numbering<select name="numbering"><option value="sequence">Count up</option><option value="keep">Keep existing numbers</option></select></label>
           <label>Start at<input name="start" type="number" value="1" min="0" max="999999999" inputmode="numeric"></label>
@@ -1089,6 +1096,12 @@ function renamePhotos() {
           <option value="taken">By date taken</option>
           <option value="uploaded">By upload date</option>
         </select></label>
+      </fieldset>
+      <fieldset class="bulk-fields" id="renameAffix" hidden disabled>
+        <label>Add to the start<input name="prefix" autocomplete="off" spellcheck="false" placeholder="e.g. SMASH26_"></label>
+        <label>Add to the end<input name="suffix" autocomplete="off" spellcheck="false" placeholder="e.g. _day1"></label>
+        <label class="remember"><input type="checkbox" name="keepExtension" checked> Keep .jpg and other file endings at the very end</label>
+        <small>{date} and {name} work here too. Text a title already starts or ends with isn’t added twice.</small>
       </fieldset>
       <fieldset class="bulk-fields" id="renameReplace" hidden disabled>
         <div class="presets" role="group" aria-label="Quick fixes">
@@ -1113,20 +1126,25 @@ function renamePhotos() {
   const planFromForm = data => Bulk.planRename(photos, {
     mode: data.get('mode'), pattern: data.get('pattern'), numbering: data.get('numbering'),
     start: data.get('start'), digits: data.get('digits'), order: data.get('order'),
+    prefix: data.get('prefix') || '', suffix: data.get('suffix') || '', keepExtension: data.has('keepExtension'),
     find: data.get('find') || '', replace: data.get('replace') || '', matchCase: data.has('matchCase'),
     regex: data.has('regex'), caseMode: data.get('caseMode')
   });
   const update = () => {
-    const replace = form.elements.mode.value === 'replace';
-    $('renamePattern').hidden = $('renamePattern').disabled = replace;
-    $('renameReplace').hidden = $('renameReplace').disabled = !replace;
+    const mode = form.elements.mode.value;
+    $('renamePattern').hidden = $('renamePattern').disabled = mode !== 'pattern';
+    $('renameAffix').hidden = $('renameAffix').disabled = mode !== 'affix';
+    $('renameReplace').hidden = $('renameReplace').disabled = mode !== 'replace';
     form.elements.start.disabled = form.elements.numbering.value === 'keep';
     let plan;
     try { plan = planFromForm(new FormData(form)); }
     catch (error) { plan = {rows:[], warnings:[error.message], changed:0, errors:0}; }
+    const clashes = plan.rows.filter(row => row.changed && taken.has(Bulk.nameKey(row.to)));
+    for (const row of clashes) row.clash = true;
+    if (clashes.length) plan.warnings.push(count(clashes.length) + (clashes.length === 1 ? ' new title is' : ' new titles are') + ' already used by other photos in your library.');
     showPlan(plan, n => 'Rename ' + count(n) + (n === 1 ? ' photo' : ' photos'));
     $('previewRows').innerHTML = previewTable(plan, row => `<td class="old">${esc(row.from) || '<em>Untitled</em>'}</td>
-      <td class="arrow" aria-hidden="true">→</td><td class="new">${row.error ? `<span class="row-error">${esc(row.error)}</span>` : esc(row.to)}</td>`);
+      <td class="arrow" aria-hidden="true">→</td><td class="new">${row.error ? `<span class="row-error">${esc(row.error)}</span>` : esc(row.to)}${row.clash ? '<small class="row-note">Another photo already has this name</small>' : ''}</td>`);
   };
   form.oninput = form.onchange = update;
   $('renameReplace').onclick = event => {
@@ -1140,8 +1158,9 @@ function renamePhotos() {
     update();
   };
   update();
-  form.elements.pattern.focus();
-  form.elements.pattern.select();
+  const first = startMode === 'affix' ? form.elements.prefix : startMode === 'replace' ? form.elements.find : form.elements.pattern;
+  first.focus();
+  first.select?.();
 }
 
 // Remembers the last few description snippets on this computer so event text is one click away.
@@ -1657,7 +1676,11 @@ $('statsGrid').onclick = event => {
   const health = target.closest('[data-health]');
   if (!health) return;
   if (health.dataset.health === 'unfiled') return browse('unfiled');
-  browse('all').then(() => { $('attention').value = health.dataset.health; render(); });
+  browse('all').then(() => {
+    $('attention').value = health.dataset.health;
+    if (['sameName', 'duplicates'].includes(health.dataset.health)) $('sort').value = 'title';
+    render();
+  });
 };
 $('markFine').onclick = () => {
   const key = $('attention').value;
@@ -2568,7 +2591,6 @@ function uploader(destination = state.albumId ? 'existing' : 'none') {
 
 for (const action of ['add','move','remove','delete']) $(action).onclick = () => photoAction(action);
 $('changeVisibility').onclick = changeVisibility;
-$('renamePhotos').onclick = renamePhotos;
 $('tagQuery').oninput = $('tagSort').onchange = () => render();
 $('refreshTags').onclick = async () => {
   if (state.busy || state.loading) return;
@@ -2578,7 +2600,10 @@ $('clearTags').onclick = () => { state.tagSelected.clear(); render(); };
 $('mergeTags').onclick = mergeTags;
 $('removeTags').onclick = () => removeTags([...state.tagSelected]);
 $('tagFilterChip').onclick = () => { state.tagFilter = ''; state.anchor = ''; render(); $('query').focus(); };
-$('attention').onchange = () => { state.limit = pageSize; state.anchor = ''; state.showSelected = false; render(); };
+$('attention').onchange = () => {
+  if (['sameName', 'duplicates'].includes($('attention').value)) $('sort').value = 'title';
+  state.limit = pageSize; state.anchor = ''; state.showSelected = false; render();
+};
 $('tagList').onchange = event => {
   const input = event.target.closest('[data-tag-select]');
   if (!input) return;
@@ -2600,6 +2625,7 @@ $('tagList').onclick = event => {
 };
 $('editDetails').onclick = editDetails;
 $('editDates').onclick = () => editDates();
+$('renamePhotos').onclick = () => renamePhotos();
 $('editEach').onclick = editEach;
 $('showSelected').onclick = () => {
   state.showSelected = !state.showSelected;

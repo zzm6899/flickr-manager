@@ -234,3 +234,36 @@ test('keeps the frame number when titles have copy or edit endings', () => {
   assert.ok(matchesSearch({ title: 'ZMO003-2', tags: [] }, parseSearch('zmo001..zmo005')));
   assert.ok(!matchesSearch({ title: 'ZMO010-2', tags: [] }, parseSearch('zmo001..zmo005')));
 });
+
+test('adds text to the start and end, keeping the file ending last', () => {
+  const { planRename } = globalThis.FlickrBulk;
+  const photos = [
+    { id: '1', title: 'BLP047.jpg', taken: '2026-11-20 10:00:00' },
+    { id: '2', title: 'SMASH26_BKA001_d1.jpg', taken: '2026-11-20 11:00:00' },
+    { id: '3', title: 'Sunset', taken: '2026-11-21 18:00:00' },
+  ];
+  const plan = planRename(photos, { mode: 'affix', prefix: 'SMASH26_', suffix: '_d1', keepExtension: true, order: 'shown' });
+  assert.deepEqual(plan.rows.map(row => [row.to, row.changed]), [['SMASH26_BLP047_d1.jpg', true], ['SMASH26_BKA001_d1.jpg', false], ['SMASH26_Sunset_d1', true]]);
+  const dated = planRename(photos.slice(0, 1), { mode: 'affix', prefix: '{date} ', keepExtension: false });
+  assert.equal(dated.rows[0].to, '2026-11-20 BLP047.jpg');
+  assert.deepEqual(planRename(photos, { mode: 'affix', prefix: '', suffix: '' }).warnings, ['Enter text to add to the start or the end.']);
+});
+
+test('{name} drops the file ending and {date} needs a real date', () => {
+  const { planRename, suggestPattern } = globalThis.FlickrBulk;
+  const photos = [
+    { id: '1', title: 'IMG_4402.jpg', taken: '2026-11-20 10:00:00' },
+    { id: '2', title: 'Mystery.jpg', taken: '2026-11-25 09:00:00', takenUnknown: true },
+  ];
+  const plan = planRename(photos, { pattern: '{date}_{name}_edited', order: 'shown' });
+  assert.deepEqual(plan.rows.map(row => row.error || row.to), ['2026-11-20_IMG_4402_edited', 'No date taken to fill in {date}.']);
+  assert.deepEqual(suggestPattern(['BLP047.jpg', 'BKA001.jpg']), { pattern: 'photo_{n}', digits: 3 });
+});
+
+test('finds photos that share a name, whatever the case or file ending', () => {
+  const { sameNameIds, planRename } = globalThis.FlickrBulk;
+  const photos = [{ id: '1', title: 'BKA001.jpg' }, { id: '2', title: 'bka001' }, { id: '3', title: 'BKA002.jpg' }, { id: '4', title: '' }, { id: '5', rawTitle: '', title: 'Untitled photo' }];
+  assert.deepEqual([...sameNameIds(photos)].sort(), ['1', '2']);
+  const plan = planRename([{ id: 'a', title: 'x' }, { id: 'b', title: 'y' }], { mode: 'replace', find: '^.*$', replace: 'BKA001', regex: true });
+  assert.match(plan.warnings.join(' '), /share a title/);
+});

@@ -52,8 +52,11 @@ You only ever type your Flickr password on flickr.com.
 Things to try
 -------------
 - Select photos, then choose Rename. zmo_{n} with 3 digits turns ZMO-001,
-  ZMO-002 into zmo_001, zmo_002. Keep existing numbers keeps each photo's
-  own number. Find and replace changes part of every title.
+  ZMO-002 into zmo_001, zmo_002, and Start at picks the first number.
+  Keep existing numbers keeps each photo's own number. Add text puts text
+  at the start or end (BLP047.jpg becomes SMASH26_BLP047_d1.jpg). Find and
+  replace changes part of every title. The preview warns when a new title
+  is already used by another photo.
 - Descriptions & tags adds, replaces or rewrites descriptions on every
   selected photo, copies one photo's description to the rest, and adds or
   removes tags. Type a tag and press Enter or a comma to add it, or click a
@@ -64,8 +67,8 @@ Things to try
 - Tags in the sidebar lists every tag. Rename, merge or remove a tag on all
   its photos. Possible duplicates finds look-alike spellings.
 - The All photos filter finds photos with no description, no tags, no
-  title, camera filenames, no date taken, dates that look wrong or
-  duplicate uploads.
+  title, camera filenames, no date taken, dates that look wrong,
+  duplicate uploads or the same name as another photo.
 - Search looks in titles, descriptions and tags. Try tag:cosplay,
   "exact phrase", -blurry, taken:2026-11 or zmo-010..zmo-050.
 - Shift-click selects a range and Ctrl-click (Cmd-click on a Mac) picks

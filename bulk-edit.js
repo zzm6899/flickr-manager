@@ -39,7 +39,10 @@
     const numbered = parts.filter(Boolean);
     const digits = Math.max(3, ...numbered.map(part => part.number.length));
     if (numbered.length && numbered.length === parts.length) {
-      const stem = commonPrefix(numbered.map(part => part.stem));
+      // Only a prefix every title shares in full: BLP and BKA have "B" in common, which isn't a name.
+      const bare = stem => stem.replace(/[\s_-]+$/, '');
+      const shared = commonPrefix(numbered.map(part => part.stem));
+      const stem = shared && numbered.every(part => bare(part.stem) === bare(shared)) ? shared : 'photo_';
       return {pattern: stem + '{n}', digits: Math.min(digits, 8)};
     }
     const stem = commonPrefix(titles.map(String)).replace(/[\s_-]*\d*$/, '');
@@ -55,11 +58,14 @@
     return list;
   }
 
-  const takenDate = photo => /^\d{4}-\d{2}-\d{2}/.exec(photo.taken || '')?.[0] || '';
+  const takenDate = photo => photo.takenUnknown ? '' : /^\d{4}-\d{2}-\d{2}/.exec(photo.taken || '')?.[0] || '';
+  const nameOnly = title => String(title ?? '').replace(fileEnding, '');
+  // Titles that count as the same name: case, spaces at the ends and the file extension don't matter.
+  const nameKey = title => nameOnly(String(title ?? '').trim()).toLowerCase();
   const pad = (value, digits) => String(value).padStart(Math.max(1, Math.min(Number(digits) || 1, 10)), '0');
 
   function fillTokens(template, values) {
-    return String(template ?? '').replace(/\{(n|title|date)\}/gi, (whole, name) => {
+    return String(template ?? '').replace(/\{(n|title|name|date)\}/gi, (whole, name) => {
       const value = values[name.toLowerCase()];
       return value == null ? whole : value;
     });
@@ -86,27 +92,40 @@
   const hasNumberToken = template => /\{n\}/i.test(template || '');
 
   // Returns one row per photo with the proposed title, plus warnings for the whole batch.
+  // Three ways to rename: a numbered pattern, find and replace, or text added to the start and end.
   function planRename(photos, spec) {
-    const mode = spec.mode === 'replace' ? 'replace' : 'pattern';
+    const mode = ['replace', 'affix'].includes(spec.mode) ? spec.mode : 'pattern';
     const ordered = sortPhotos(photos, spec.order);
-    const start = Number.isFinite(Number(spec.start)) ? Math.trunc(Number(spec.start)) : 1;
-    const digits = Number(spec.digits) || 1;
+    const start = Number.isFinite(Number(spec.start)) && spec.start !== '' && spec.start != null ? Math.trunc(Number(spec.start)) : 1;
+    const digits = Number(spec.digits) || (mode === 'affix' ? 3 : 1);
     const warnings = [];
     let swap;
     if (mode === 'replace') swap = replacer(spec);
     if (mode === 'pattern' && !String(spec.pattern || '').trim()) warnings.push('Enter a name pattern.');
     if (mode === 'replace' && !spec.find && (spec.caseMode || 'keep') === 'keep') warnings.push('Enter text to find, or choose a case change.');
+    if (mode === 'affix' && !spec.prefix && !spec.suffix && (spec.caseMode || 'keep') === 'keep') warnings.push('Enter text to add to the start or the end.');
+    const templates = mode === 'pattern' ? [spec.pattern] : mode === 'affix' ? [spec.prefix, spec.suffix] : [];
+    const usesDate = templates.some(text => /\{date\}/i.test(String(text ?? '')));
     const rows = ordered.map((photo, index) => {
       const from = String(photo.title ?? '');
+      const values = {n: pad(start + index, digits), title: from, name: nameOnly(from), date: takenDate(photo)};
       let to, error = '';
+      if (usesDate && !values.date) error = 'No date taken to fill in {date}.';
       if (mode === 'pattern') {
-        let number = pad(start + index, digits);
         if (spec.numbering === 'keep') {
           const existing = frameNumber(from);
-          if (existing) number = existing.number.length >= digits ? existing.number : pad(Number(existing.number), digits);
-          else { number = ''; error = 'No number in the current title.'; }
+          if (existing) values.n = existing.number.length >= digits ? existing.number : pad(Number(existing.number), digits);
+          else if (!error) { values.n = ''; error = 'No number in the current title.'; }
         }
-        to = fillTokens(spec.pattern, {n: number, title: from, date: takenDate(photo)});
+        to = fillTokens(spec.pattern, values);
+      } else if (mode === 'affix') {
+        // The extension stays at the very end, and text that's already there isn't added twice.
+        const extension = spec.keepExtension === false ? '' : fileEnding.exec(from)?.[0] || '';
+        let base = extension ? from.slice(0, -extension.length) : from;
+        const prefix = fillTokens(spec.prefix, values), suffix = fillTokens(spec.suffix, values);
+        if (prefix && !base.toLowerCase().startsWith(prefix.toLowerCase())) base = prefix + base;
+        if (suffix && !base.toLowerCase().endsWith(suffix.toLowerCase())) base += suffix;
+        to = base + extension;
       } else {
         to = swap(from);
       }
@@ -116,14 +135,25 @@
       return {id: photo.id, position: index + 1, from, to: error ? from : to, changed: !error && to !== from, error};
     });
     const names = new Map();
-    for (const row of rows) names.set(row.to, (names.get(row.to) || 0) + 1);
-    const duplicates = rows.filter(row => row.changed && names.get(row.to) > 1).length;
+    for (const row of rows) names.set(nameKey(row.to), (names.get(nameKey(row.to)) || 0) + 1);
+    const duplicates = rows.filter(row => row.changed && names.get(nameKey(row.to)) > 1).length;
     if (duplicates) {
       warnings.push(mode === 'pattern' && !hasNumberToken(spec.pattern) ?
         duplicates + ' photos would get the same title. Add {n} to number them.' :
         duplicates + ' photos would share a title with another selected photo.');
     }
     return {rows, warnings, changed: rows.filter(row => row.changed).length, errors: rows.filter(row => row.error).length};
+  }
+
+  // Photos whose titles are the same name, ignoring case and the file extension: two cameras
+  // that both made BKA001.jpg, or a photo uploaded twice.
+  function sameNameIds(photos) {
+    const groups = new Map();
+    for (const photo of photos) {
+      const key = nameKey(photo.rawTitle ?? photo.title);
+      if (key) groups.set(key, [...(groups.get(key) || []), photo.id]);
+    }
+    return new Set([...groups.values()].filter(ids => ids.length > 1).flat());
   }
 
   const separators = {newline: '\n', blank: '\n\n', space: ' ', none: ''};
@@ -379,7 +409,7 @@
   root.FlickrBulk = {
     parseSearch, matchesSearch,
     parseTaken, formatTaken, planDates, dateProblem, duplicateIds, dateFromName,
-    naturalCompare, lastNumber, suggestPattern, sortPhotos, fillTokens, planRename, planDescriptions,
+    naturalCompare, lastNumber, suggestPattern, sortPhotos, fillTokens, planRename, planDescriptions, nameKey, sameNameIds,
     parseTagInput, buildEdits, titleLimit, descriptionLimit, oneEditApart, similarTagGroups, attention,
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);
