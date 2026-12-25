@@ -19,17 +19,19 @@
 <body>
   <a class="skip" href="#workspace">Skip to photos</a>
   <aside class="sidebar">
-    <header class="brand"><span class="brand-mark" aria-hidden="true"></span>Flickr Manager <button id="toggleAlbums" class="button subtle" aria-controls="albumsPanel" aria-expanded="false">Albums</button></header>
+    <header class="brand"><span class="brand-mark" aria-hidden="true"></span>Flickr Manager <button id="toggleAlbums" class="button subtle" aria-controls="albumsPanel" aria-expanded="false">Menu</button></header>
     <div class="side-section">
       <h2>Library</h2>
       <button class="nav" data-view="all"><span><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/></svg>All photos</span><span id="allCount"></span></button>
       <button class="nav" data-view="unfiled"><span><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="3" stroke-dasharray="3 3"/></svg>Not in an album</span><span id="unfiledCount"></span></button>
       <button class="nav" data-view="tags"><span><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 12.2V4.5a1 1 0 0 1 1-1h7.7l8.3 8.3a1 1 0 0 1 0 1.4l-7.3 7.3a1 1 0 0 1-1.4 0z"/><circle cx="8.5" cy="8.5" r="1.5"/></svg>Tags</span><span id="tagCount"></span></button>
       <button class="nav" data-view="stats"><span><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-8M12 20V5M19 20v-5"/></svg>Stats</span><span></span></button>
+      <button class="nav" data-view="feed"><span><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5.5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-6l-4.5 4v-4H6a2 2 0 0 1-2-2z"/></svg>Comments</span><span id="feedCount"></span></button>
     </div>
     <div class="side-section album-section" id="albumsPanel">
       <div class="section-title"><h2>Albums</h2><select id="albumSort" aria-label="Sort albums" title="Sort albums"><option value="flickr">Flickr order</option><option value="az">A–Z</option><option value="size">Most photos</option><option value="new">Newest</option></select><button class="square" id="newAlbum" aria-label="Create album" title="Create album">+</button></div>
       <input type="search" id="albumSearch" placeholder="Find an album…" aria-label="Find an album">
+      <button id="saveAlbumOrder" class="link-button side-link" type="button" hidden>Use this order on Flickr too</button>
       <nav id="albumNav" aria-label="Albums"></nav>
     </div>
     <div class="account">
@@ -56,7 +58,7 @@
   <main id="workspace" tabindex="-1">
     <header class="topbar">
       <span id="breadcrumb">Library / All photos</span>
-      <div class="row"><button class="button" id="refresh" hidden>Refresh library</button><button id="upload" class="button primary">↑ Upload photos</button></div>
+      <div class="row"><button class="button" id="refresh" hidden>Refresh library</button><button id="upload" class="button primary">Upload photos</button></div>
     </header>
     <section class="content" aria-labelledby="heading">
       <section class="welcome" id="welcome" aria-labelledby="welcomeTitle" hidden>
@@ -73,7 +75,7 @@
         </ol>
       </section>
       <div class="page-heading">
-        <div><h1 id="heading">All photos</h1><p id="context">Browse and organize your photo library.</p></div>
+        <div><h1 id="heading">All photos</h1><p id="context"></p></div>
         <div class="row" id="albumTools" hidden><a id="viewAlbum" class="button" target="_blank" rel="noopener noreferrer" hidden>Open on Flickr ↗</a><button id="reorderAlbum" class="button">Reorder photos</button><button id="editAlbum" class="button">Edit album</button><button id="deleteAlbum" class="button danger">Delete album</button></div>
       </div>
       <section class="grid-reorder" id="gridReorder" aria-label="Edit album order" hidden>
@@ -101,7 +103,7 @@
         <span id="searchTipsHint" hidden>Try tag:name, "exact phrase", -word, taken:2026-11 or zmo-010..zmo-050.</span>
         <select id="sort" aria-label="Sort photos"><option value="new">Newest first</option><option value="old">Oldest first</option><option value="title">Title A–Z</option><option value="album" hidden>Album order</option></select>
         <select id="filter" aria-label="Filter by visibility"><option value="">Any visibility</option><option value="public">Public</option><option value="private">Private</option><option value="friends">Friends</option><option value="family">Family</option><option value="friends-family">Friends and family</option></select>
-        <select id="attention" aria-label="Needs attention"><option value="">All photos</option><option value="noDescription">No description</option><option value="noTags">No tags</option><option value="camera">Camera filenames</option><option value="untitled">No title</option><option value="noDate">No date taken</option><option value="dateIssue">Dates that look wrong</option><option value="duplicates">Possible duplicates</option><option value="sameName">Same name as another photo</option></select>
+        <select id="attention" aria-label="Needs attention"><option value="">Any issue</option><option value="noDescription">No description</option><option value="noTags">No tags</option><option value="camera">Camera filenames</option><option value="untitled">No title</option><option value="noDate">No date taken</option><option value="dateIssue">Dates that look wrong</option><option value="duplicates">Possible duplicates</option><option value="sameName">Same name as another photo</option></select>
         <button class="chip filter-chip" id="tagFilterChip" type="button" hidden></button>
         <button class="button" id="selectMatching">Select all matching</button>
         <button class="button" id="selectMode" type="button" aria-pressed="false" title="Click photos to select them instead of opening them">Select mode</button>
@@ -121,21 +123,29 @@
           <div class="action-group" role="group" aria-label="Edit photo details">
             <button class="button" id="renamePhotos">Rename…</button>
             <button class="button" id="editDetails">Descriptions &amp; tags…</button>
-            <button class="button" id="editEach">Edit one by one…</button>
             <button class="button" id="editDates">Dates…</button>
             <button class="button" id="changeVisibility">Visibility…</button>
           </div>
-          <div class="action-group" role="group" aria-label="Albums">
-            <button class="button" id="setAlbumCover" hidden>Set as cover</button>
-            <button class="button" id="add">Add to album</button>
-            <button class="button" id="move">Move</button>
-            <button class="button" id="remove">Remove from album</button>
-            <button class="button" id="createSelected">New album</button>
-          </div>
+          <details class="menu" id="albumMenu"><summary class="button">Albums</summary><div class="menu-items" role="group" aria-label="Albums">
+            <button type="button" id="setAlbumCover" hidden>Set as cover</button>
+            <button type="button" id="add">Add to album…</button>
+            <button type="button" id="move">Move to another album…</button>
+            <button type="button" id="remove">Remove from this album…</button>
+            <button type="button" id="createSelected">New album from these…</button>
+          </div></details>
+          <details class="menu" id="moreMenu"><summary class="button">More</summary><div class="menu-items" role="group" aria-label="More actions">
+            <button type="button" id="editEach">Edit one by one…</button>
+            <button type="button" id="setLicence">Licence…</button>
+            <button type="button" id="setPlace">Location…</button>
+            <button type="button" id="shareGroup">Add to a group…</button>
+            <button type="button" id="setSafety">Safety and type…</button>
+            <button type="button" id="rotatePhotos">Rotate…</button>
+            <button type="button" id="downloadPhotos">Download originals…</button>
+          </div></details>
           <button class="button danger" id="delete">Delete…</button>
         </div>
       </div>
-      <div class="result-row" id="photoResultRow"><span><span id="resultCount" role="status"></span> <span class="hint" id="selectHint">Tip: Shift-click selects a range, Ctrl-click picks several, or turn on Select mode.</span></span><div class="row"><div class="pager-top" id="pagerTop" hidden><label class="per-page">Per page <select id="perPage"><option>10</option><option>25</option><option>50</option><option>100</option><option>200</option></select></label><button class="button square" type="button" data-page="prev" aria-label="Previous page">‹</button><span class="page-status" id="pageStatus"></span><button class="button square" type="button" data-page="next" aria-label="Next page">›</button></div><button class="button" id="undoWork" type="button" hidden>Undo</button><button class="button subtle" id="activity" hidden>View activity</button><button class="button" id="stopWork" hidden>Stop after current</button></div></div>
+      <div class="result-row" id="photoResultRow"><span><span id="resultCount" role="status"></span> <span class="hint" id="selectHint">Tip: Shift-click selects a range, Ctrl-click picks several, or turn on Select mode.</span></span><div class="row"><label class="per-page" id="sizeOption">Size <select id="gridSize"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label><div class="pager-top" id="pagerTop" hidden><label class="per-page">Per page <select id="perPage"><option>10</option><option>25</option><option>50</option><option>100</option><option>200</option></select></label><button class="button square" type="button" data-page="prev" aria-label="Previous page">‹</button><span class="page-status" id="pageStatus"></span><button class="button square" type="button" data-page="next" aria-label="Next page">›</button></div><button class="button" id="undoWork" type="button" hidden>Undo</button><button class="button subtle" id="activity" hidden>View activity</button><button class="button" id="stopWork" hidden>Stop after current</button></div></div>
       <div class="work-status" id="workStatus" hidden><div class="work-head"><p id="workMessage" role="status"></p><button class="square subtle" id="closeWork" type="button" aria-label="Close this message" title="Close" hidden>×</button></div><progress id="workProgress" aria-label="Operation progress"></progress><p id="workTiming" hidden></p><p id="uploadStats" hidden></p></div>
       <section class="queued-uploads" id="queuedUploads" aria-labelledby="queuedUploadsTitle" hidden>
         <div class="row"><strong id="queuedUploadsTitle">Waiting uploads</strong><button class="button" id="continueUploads" hidden>Resume queue</button></div>
@@ -158,6 +168,10 @@
         <div class="stats-bar"><p class="eyebrow" id="statsUpdated"></p><button class="button" id="refreshStats" type="button">Refresh stats</button></div>
         <div class="kpis" id="statsKpis"></div>
         <div class="stats-grid" id="statsGrid"></div>
+      </section>
+      <section class="feed-panel" id="feedPanel" aria-label="Comments" hidden>
+        <div class="stats-bar"><p class="eyebrow" id="feedUpdated"></p><button class="button" id="refreshFeed" type="button">Check again</button></div>
+        <ul class="feed" id="feedList"></ul>
       </section>
       <div class="grid" id="grid"></div>
       <nav class="pager" id="pager" aria-label="Pages" hidden>

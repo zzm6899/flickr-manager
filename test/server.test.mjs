@@ -59,7 +59,7 @@ test('the library includes descriptions and dates taken for bulk edits', async (
 
 test('the library brings licences, locations, faves and album views for the Stats page', async () => {
   const library = await (await server.request('/api/library')).json();
-  assert.deepEqual(library.licenses, { 0: 'All Rights Reserved', 4: 'Attribution License' });
+  assert.deepEqual(library.licenses, { 0: 'All Rights Reserved', 4: 'Attribution License', 7: 'No known copyright restrictions', 9: 'Public Domain Dedication (CC0)' });
   const first = library.photos.find(photo => photo.id === '5000');
   assert.equal(first.license, '0');
   assert.equal(Number(first.latitude), -33.89);

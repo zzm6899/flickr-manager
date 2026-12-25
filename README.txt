@@ -67,16 +67,21 @@ Things to try
 - Dates moves dates taken by a set amount, for when the camera clock was
   wrong, sets one date for a batch, reads the date from titles like
   IMG_20231104_103000, or uses the upload date.
+- More holds Licence, Location (paste coordinates or a Google Maps link),
+  Add to a group, Safety and type, Rotate and Download originals, which
+  saves to Flickr Manager in your Downloads folder.
+- Comments in the sidebar lists comments from the last 30 days. Open a
+  photo to answer them, and for its camera details and views.
 - Tags in the sidebar lists every tag. Rename, merge or remove a tag on all
   its photos. Possible duplicates finds look-alike spellings.
-- The All photos filter finds photos with no description, no tags, no
+- The Any issue filter finds photos with no description, no tags, no
   title, camera filenames, no date taken, dates that look wrong,
   duplicate uploads or the same name as another photo.
 - Search looks in titles, descriptions and tags. Try tag:cosplay,
   "exact phrase", -blurry, taken:2026-11 or zmo-010..zmo-050. starts:ZMO_
   and ends:_d1 match the start or end of titles, ext:jpeg or ext:none the
-  file ending, and like:ZMO_001 every title named the same way. Join two
-  searches with OR.
+  file ending, and like:ZMO_001 every title named the same way. has:location and
+  license:0 look at locations and licences. Join two searches with OR.
 - Choose 10, 25, 50, 100 or 200 photos a page. The arrows, or the left and
   right arrow keys, move between pages.
 - Jobs show how many are done and about how long is left. When one
@@ -115,9 +120,10 @@ again, and a retried upload never stores a second copy.
 Undo and backups
 ----------------
 Before every bulk edit and tag change, the app saves the titles,
-descriptions, tags and dates it's about to change. Choose Undo when the job
-finishes, or Backups at the bottom of the sidebar for the last 50. Undo
-can't bring back deleted photos or album and visibility changes.
+descriptions, tags, dates, licences and locations it's about to change.
+Choose Undo when the job finishes, or Backups at the bottom of the sidebar
+for the last 50. Undo can't bring back deleted photos, or album,
+visibility, group, safety, type or rotation changes.
 
 Start when I sign in
 --------------------

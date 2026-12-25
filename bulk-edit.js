@@ -376,7 +376,7 @@
   //   like:ZMO_001        titles in the same style, with any numbers: ZMO_002, ZMO_150, but not ZMO001
   //   a OR b              photos that match either side
   const searchFields = {title: 'title', desc: 'description', description: 'description', tag: 'tag', tags: 'tag', taken: 'taken', before: 'before', after: 'after',
-    starts: 'starts', ends: 'ends', ext: 'ext', like: 'like'};
+    starts: 'starts', ends: 'ends', ext: 'ext', like: 'like', has: 'has', license: 'licence', licence: 'licence'};
   const stemKey = value => String(value).toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
   const tagKey = value => String(value).toLowerCase().replace(/[^\p{L}\p{N}:=]/gu, '');
 
@@ -413,6 +413,26 @@
     return terms;
   }
 
+  //   has:location  has:faves  has:comments  has:views  has:description  has:tags  has:date
+  //   license:0  license:"attribution"   by licence number or part of its name
+  const hasDetail = {
+    location: photo => Boolean(photo.located), faves: photo => photo.faves > 0, comments: photo => photo.comments > 0,
+    views: photo => photo.views > 0, description: photo => Boolean(String(photo.description ?? '').trim()),
+    tags: photo => (photo.tags || []).length > 0, date: photo => Boolean(photo.taken) && !photo.takenUnknown,
+  };
+
+  // Reads a latitude and longitude from "-33.87, 151.21", a Google Maps link or an OpenStreetMap link.
+  function parsePlace(text) {
+    const value = String(text ?? '').trim();
+    const number = '(-?\\d{1,3}(?:\\.\\d+)?)';
+    const match = new RegExp('!3d' + number + '!4d' + number).exec(value) || new RegExp('@' + number + ',' + number).exec(value) ||
+      new RegExp('[?&](?:q|query|ll)=' + number + '(?:,|%2C)\\s*' + number, 'i').exec(value) ||
+      new RegExp('#map=\\d+/' + number + '/' + number).exec(value) || new RegExp('^\\(?' + number + '\\s*[,\\s]\\s*' + number + '\\)?$').exec(value);
+    if (!match) return null;
+    const lat = Number(match[1]), lon = Number(match[2]);
+    return Math.abs(lat) <= 90 && Math.abs(lon) <= 180 ? {lat, lon} : null;
+  }
+
   function matchesTerm(photo, term) {
     const title = String(photo.rawTitle ?? photo.title ?? '').toLowerCase();
     const description = String(photo.description ?? '').toLowerCase();
@@ -429,6 +449,8 @@
       case 'ends': return title.endsWith(term.value) || nameOnly(title).endsWith(term.value);
       case 'ext': return fileExtension(title) === (term.value === 'none' ? '' : term.value.replace(/^\./, ''));
       case 'like': return titleStyle(title) === titleStyle(term.value);
+      case 'has': return hasDetail[term.value]?.(photo) ?? false;
+      case 'licence': return photo.license !== undefined && (photo.license === term.value || String(photo.licenceName ?? '').toLowerCase().includes(term.value));
       case 'description': return description.includes(term.value);
       case 'tag': return tags.includes(tagKey(term.value));
       case 'taken': return Boolean(taken) && taken.startsWith(term.value);
@@ -488,7 +510,7 @@
   ];
 
   root.FlickrBulk = {
-    parseSearch, matchesSearch, titleStyle, titleStyles, fileEndings, findExamples,
+    parsePlace, parseSearch, matchesSearch, titleStyle, titleStyles, fileEndings, findExamples,
     parseTaken, formatTaken, planDates, dateProblem, duplicateIds, dateFromName,
     naturalCompare, lastNumber, suggestPattern, sortPhotos, fillTokens, planRename, planDescriptions, nameKey, sameNameIds,
     parseTagInput, buildEdits, titleLimit, descriptionLimit, oneEditApart, similarTagGroups, attention,

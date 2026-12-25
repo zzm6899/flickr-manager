@@ -75,6 +75,9 @@ function photoFromFlickr(photo, fallback) {
     views: photo.views !== undefined ? Number(photo.views) || 0 : fallback?.views,
     takenUnknown: photo.datetakenunknown !== undefined ? Number(photo.datetakenunknown) === 1 : fallback?.takenUnknown,
     license: photo.license !== undefined ? String(photo.license) : fallback?.license,
+    licenceName: photo.license !== undefined ? state.licences?.[photo.license] || '' : fallback?.licenceName,
+    place: photo.latitude === undefined ? fallback?.place : Number(photo.latitude) !== 0 || Number(photo.longitude) !== 0 ?
+      {lat: Number(photo.latitude), lon: Number(photo.longitude), accuracy: Math.min(16, Math.max(1, Math.trunc(Number(photo.accuracy)) || 16))} : null,
     faves: photo.count_faves !== undefined ? Number(photo.count_faves) || 0 : fallback?.faves,
     comments: photo.count_comments !== undefined ? Number(photo.count_comments) || 0 : fallback?.comments,
     located: photo.latitude !== undefined ? Number(photo.latitude) !== 0 || Number(photo.longitude) !== 0 : fallback?.located
@@ -154,6 +157,8 @@ function drawAlbums() {
       <div class="album-group-items"${open ? '' : ' hidden'}>${block.albums.map(([album, rest]) => albumButton(album, rest)).join('')}</div>
     </div>`;
   }).join('') || '<p class="side-empty">' + (query ? 'No matching albums.' : 'No albums yet.') + '</p>';
+  $('saveAlbumOrder').hidden = !state.connected || sort === 'flickr' || Boolean(query) || state.albums.length < 2 ||
+    sortAlbums(state.albums, sort).every((album, index) => album === state.albums[index]);
   $('allCount').textContent = count(state.library.size);
   $('unfiledCount').textContent = count(state.unfiled.size);
   $('tagCount').textContent = count(new Set([...state.library.values()].flatMap(photo => photo.tags || [])).size);
@@ -184,12 +189,17 @@ function renderSelection() {
     (n > picked.length ? `<span class="thumb-more">+${count(n - picked.length)}</span>` : '');
   $('move').hidden = !state.albumId;
   $('remove').hidden = !state.albumId;
+  for (const menu of [$('albumMenu'), $('moreMenu')]) {
+    const off = state.busy || state.loading;
+    menu.setAttribute('aria-disabled', String(off));
+    if (off || !n) menu.open = false;
+  }
   const album = currentAlbum();
   const cover = $('setAlbumCover');
   cover.hidden = !album || n !== 1;
   cover.disabled = state.busy || state.loading || (album?.primary && state.selected.has(String(album.primary)));
   $('add').disabled = $('move').disabled = state.busy || state.loading;
-  for (const id of ['renamePhotos','editDetails','editEach','editDates','changeVisibility','remove','createSelected','delete','clear']) $(id).disabled = state.busy || state.loading;
+  for (const id of ['renamePhotos','editDetails','editEach','editDates','changeVisibility','remove','createSelected','delete','clear',...photoTools]) $(id).disabled = state.busy || state.loading;
   $('markFine').hidden = !$('attention').value;
   $('markFine').disabled = state.busy || state.loading;
   const allSelected = state.matches.length && state.matches.every(photo => state.selected.has(photo.id));
@@ -203,12 +213,15 @@ function render() {
   const unfiled = state.view === 'unfiled' && !album;
   const tagsView = state.view === 'tags' && !album && !reorder;
   const statsView = state.view === 'stats' && !album && !reorder;
-  $('heading').textContent = album?.title || (statsView ? 'Stats' : tagsView ? 'Tags' : unfiled ? 'Not in an album' : 'All photos');
+  const feedView = state.view === 'feed' && !album && !reorder;
+  const panelView = tagsView || statsView || feedView;
+  $('heading').textContent = album?.title || (feedView ? 'Comments' : statsView ? 'Stats' : tagsView ? 'Tags' : unfiled ? 'Not in an album' : 'All photos');
   $('breadcrumb').textContent = (album ? 'Albums / ' : 'Library / ') + $('heading').textContent;
-  $('context').textContent = album ? album.description || 'Photos in this album.' :
+  $('context').textContent = album ? album.description || '' :
     tagsView ? 'Every tag in your library. Rename, merge or remove a tag on all its photos at once.' :
+    feedView ? 'What people have said on your photos in the last 30 days.' :
     statsView ? 'How your library is put together, and how people find your photos.' :
-    unfiled ? 'Photos that don’t belong to an album.' : 'Browse and organize your photo library.';
+    unfiled ? 'Photos that don’t belong to an album.' : '';
   $('query').placeholder = album ? 'Search this album…' : 'Search titles, descriptions and tags…';
   $('albumTools').hidden = !album;
   const albumLink = $('viewAlbum');
@@ -222,18 +235,20 @@ function render() {
   for (const button of document.querySelectorAll('[data-view], #albumNav [data-album]')) button.disabled = Boolean(reorder);
   $('albumSearch').disabled = $('activity').disabled = Boolean(reorder);
   $('upload').disabled = Boolean(reorder) || ((state.busy || state.loading) && !state.uploadRunning);
-  $('upload').textContent = state.uploadRunning ? 'Queue another upload' : '↑ Upload photos';
+  $('upload').textContent = state.uploadRunning ? 'Queue another upload' : 'Upload photos';
   renderUploadQueue();
   renderGridReorder();
   $('tagsPanel').hidden = !tagsView;
   $('statsPanel').hidden = !statsView;
-  $('photoToolbar').hidden = tagsView || statsView || Boolean(reorder);
-  $('grid').hidden = $('resultCount').hidden = tagsView || statsView;
-  if (tagsView || statsView) {
+  $('feedPanel').hidden = !feedView;
+  $('photoToolbar').hidden = panelView || Boolean(reorder);
+  $('grid').hidden = $('resultCount').hidden = $('sizeOption').hidden = panelView;
+  if (panelView) {
     $('selectHint').hidden = true;
     state.matches = [];
     $('pager').hidden = $('pagerTop').hidden = $('selectionBar').hidden = true;
     if (tagsView) renderTags();
+    else if (feedView) renderFeed();
     else renderStats();
     return;
   }
@@ -273,6 +288,8 @@ function render() {
     (visible.length < matches.length ? count(first + 1) + '–' + count(first + visible.length) + ' of ' : '') +
     count(matches.length) + (matches.length === 1 ? ' photo' : ' photos') + (state.showSelected ? ' selected' : '');
   $('grid').classList.toggle('select-mode', state.selectMode && !reorder);
+  for (const size of ['small', 'large']) $('grid').classList.toggle(size, gridSize() === size);
+  $('gridSize').value = gridSize();
   $('photoToolbar').classList.toggle('showing-selected', state.showSelected);
   const group = reorder ? groupedSelection() : null;
   const groupFirst = group ? matches.findIndex(photo => group.has(photo.id)) : -1;
@@ -284,6 +301,7 @@ function render() {
     const meta = need === 'dateIssue' || need === 'noDate' ? Bulk.dateProblem(photo) :
       need === 'duplicates' ? 'Uploaded ' + new Date(photo.uploaded * 1000).toLocaleString() :
       state.unfiled.has(photo.id) ? 'Not in an album' : photo.privacy ? privacyNames[photo.privacy] : 'In an album';
+    const reach = [photo.views && plural(photo.views, 'view'), photo.faves && plural(photo.faves, 'fave'), photo.comments && plural(photo.comments, 'comment')].filter(Boolean).join(' · ');
     const groupMember = group?.has(photo.id);
     const steps = reorder ? `<div class="grid-reorder-steps">
       <span aria-label="Position ${index + 1}">${index + 1}</span>
@@ -294,7 +312,7 @@ function render() {
       <button class="thumb" type="button" data-preview="${id}" ${reorder ? 'draggable="true" tabindex="-1"' : ''} aria-label="${reorder ? 'Drag' : 'Open'} ${title}">${photo.thumb ? `<img src="${esc(photo.thumb)}" alt="" ${reorder ? 'draggable="false"' : ''} loading="lazy" decoding="async">` : ''}</button>
       <label class="pick"><input type="checkbox" data-select="${id}" aria-label="Select ${title}" ${selected ? 'checked' : ''} ${state.busy ? 'disabled' : ''}></label>
       ${String(album?.primary ?? '') === photo.id ? '<span class="cover-badge">Album cover</span>' : ''}
-      <div class="card-body"><span class="card-title" title="${title}">${title}</span><span class="card-meta">${esc(meta)}</span></div>
+      <div class="card-body"><span class="card-title" title="${title}">${title}</span><span class="card-meta">${esc(meta)}${reach ? `<span class="card-reach"> · ${esc(reach)}</span>` : ''}</span></div>
       ${steps}
     </article>`;
   }).join('') || '<div class="empty">' + (state.loading ? 'Getting the photos from Flickr.' :
@@ -351,6 +369,10 @@ async function browse(view, albumId = '') {
   $('attention').value = '';
   if (view === 'tags') { state.tagSelected.clear(); loadTagNames(); }
   if (view === 'stats') { loadStats(); loadTagNames(); }
+  if (view === 'feed') loadFeed();
+  // On a phone the menu covers the photos, so it closes once something is picked.
+  document.querySelector('.sidebar').classList.remove('albums-open');
+  $('toggleAlbums').setAttribute('aria-expanded', 'false');
   $('sort').value = albumId ? 'album' : 'new';
   resetSelection();
   drawAlbums();
@@ -376,10 +398,10 @@ async function refreshLibrary(albumId = state.albumId) {
   try {
     const data = await api('/api/library');
     if (request !== state.request) return;
+    state.licences = data.licenses || {};
     state.library = new Map(data.photos.map(p => [String(p.id), photoFromFlickr(p)]));
     state.unfiled = new Set(data.unfiled.map(p => String(p.id)));
     state.albums = data.albums.map(a => ({...a, id:String(a.id), title:plain(a.title) || 'Untitled album', description:plain(a.description)}));
-    state.licences = data.licenses || {};
     // A tag added since the spellings were fetched means they're out of date; they reload when next needed.
     if (state.tagNames && [...state.library.values()].some(photo => (photo.tags || []).some(tag => !state.tagNames.has(tag)))) state.tagNames = null;
     state.albumId = state.albums.some(a => a.id === albumId) ? albumId : '';
@@ -664,9 +686,13 @@ function suggestedTags(photos) {
 const descriptionField = value => `<label>Description<textarea name="description" rows="3">${esc(value)}</textarea></label>`;
 const parseTags = value => [...new Set(String(value).split(/\r?\n/).map(tag => tag.trim()).filter(Boolean))];
 
-async function preview(id) {
+// The photo editor. Its tabs load only when opened, because each one costs a few calls to Flickr.
+const photoTabs = [['details', 'Details'], ['people', 'Comments & faves'], ['info', 'Photo info'], ['views', 'Views']];
+async function preview(id, tab = 'details') {
   if (state.busy) return;
-  const photo = state.matches.find(item => item.id === id);
+  const list = state.view === 'feed' ? [] : state.matches;
+  const position = list.findIndex(item => item.id === id);
+  const photo = list[position] || state.library.get(id);
   if (!photo) return;
   const image = photo.preview ? `<img class="photo-preview" src="${esc(photo.preview)}" alt="${esc(photo.title)}">` : '';
   const link = photoLink(photo);
@@ -680,7 +706,12 @@ async function preview(id) {
     const fields = `<label>Title<input name="title" maxlength="255" value="${esc(details.title)}"></label>
       ${descriptionField(details.description)}${tagsField(details.tags || [])}${privacyField(details.privacy || 'private')}
       ${details.dateTaken ? '<small>Taken ' + esc(details.dateTaken) + '</small>' : ''}${safeLink}`;
-    dialog('Edit photo details', `<div class="photo-editor"><div>${image}</div><div class="metadata">${fields}</div></div>`, 'Save details', async form => {
+    const steps = list.length > 1 && position >= 0 ? `<div class="photo-step"><button type="button" class="button" data-step="-1" ${position ? '' : 'disabled'}>‹ Previous</button>
+      <span>${count(position + 1)} of ${count(list.length)}</span><button type="button" class="button" data-step="1" ${position < list.length - 1 ? '' : 'disabled'}>Next ›</button></div>` : '';
+    dialog('Edit photo details', `<div class="photo-tabs" role="tablist" aria-label="About this photo">${photoTabs.map(([key, name]) =>
+      `<button type="button" role="tab" id="tab-${key}" data-tab="${key}" aria-controls="pane-${key}">${esc(name)}</button>`).join('')}</div>
+      <div class="photo-editor"><div>${image}${steps}</div><div class="metadata">${photoTabs.map(([key]) =>
+        `<div class="photo-pane" role="tabpanel" id="pane-${key}" aria-labelledby="tab-${key}" hidden>${key === 'details' ? fields : ''}</div>`).join('')}</div></div>`, 'Save details', async form => {
       const tags = parseTags(form.get('tags'));
       const update = {id};
       for (const field of ['title','description','privacy']) {
@@ -700,14 +731,136 @@ async function preview(id) {
       showNotice('Photo details saved.');
       await refreshLibrary();
     }, true);
-    const tagField = $('dialogForm').querySelector('[data-tag-field]');
+    const form = $('dialogForm');
+    const tagField = form.querySelector('[data-tag-field]');
     wireTagEditor(tagField, {related: () => suggestedTags([photo])});
     if (!state.tagNames) loadTagNames().then(() => tagField.isConnected && tagField.redraw());
+    const written = () => ['title', 'description', 'privacy', 'tags', 'comment'].map(name => form.elements[name]?.value ?? '').join('\n\n');
+    const before = written();
+    // The "save them first" message goes once the fields change or another tab opens.
+    const calm = () => { $('dialogError').hidden = true; };
+    form.oninput = calm;
+    const loaded = new Set(['details']);
+    let current = tab;
+    const show = async key => {
+      calm();
+      current = key;
+      for (const [name] of photoTabs) {
+        $('tab-' + name).setAttribute('aria-selected', String(name === key));
+        $('tab-' + name).tabIndex = name === key ? 0 : -1;
+        $('pane-' + name).hidden = name !== key;
+      }
+      $('submitDialog').hidden = key !== 'details';
+      $('cancelDialog').textContent = key === 'details' ? 'Cancel' : 'Close';
+      if (loaded.has(key)) return;
+      loaded.add(key);
+      const pane = $('pane-' + key);
+      pane.innerHTML = '<p>Loading…</p>';
+      try {
+        const data = await api('/api/photo-more?part=' + key + '&id=' + encodeURIComponent(id));
+        if (pane.isConnected) drawPhotoPane(key, pane, data, photo);
+      } catch (error) {
+        loaded.delete(key);
+        if (pane.isConnected) pane.innerHTML = '<p>' + esc(error.message) + '</p>';
+      }
+    };
+    form.querySelector('.photo-tabs').onclick = event => {
+      const button = event.target.closest('[data-tab]');
+      if (button) show(button.dataset.tab);
+    };
+    form.querySelector('.photo-tabs').onkeydown = event => {
+      const move = {ArrowRight: 1, ArrowLeft: -1}[event.key];
+      if (!move) return;
+      event.preventDefault();
+      const next = photoTabs[(photoTabs.findIndex(([key]) => key === current) + move + photoTabs.length) % photoTabs.length][0];
+      show(next);
+      $('tab-' + next).focus();
+    };
+    for (const button of form.querySelectorAll('[data-step]')) button.onclick = () => {
+      if (written() !== before) {
+        $('dialogError').textContent = 'You have changes on this photo. Save them, or choose Cancel to drop them, before moving on.';
+        $('dialogError').hidden = false;
+        return;
+      }
+      preview(list[position + Number(button.dataset.step)].id, current);
+    };
+    show(tab);
   } catch (error) {
     if (modal.open && view === preview.request) {
       dialog(photo.title, image + '<p>' + esc(error.message) + '</p>' + safeLink, '', null, true);
     }
   }
+}
+
+const partProblem = (value, codes = {}) => value?.error ? '<p>' + esc(codes[value.code] || value.error) + '</p>' : '';
+const dayText = seconds => seconds ? new Date(seconds * 1000).toLocaleDateString(undefined, {day:'numeric', month:'short', year:'numeric'}) : '';
+
+function drawPhotoPane(key, pane, data, photo) {
+  if (key === 'people') return drawPeople(pane, data, photo);
+  if (key === 'views') {
+    const off = partProblem(data.daily, {1: 'Flickr only counts daily views for Pro accounts with stats turned on.'});
+    if (off) { pane.innerHTML = off; return; }
+    const sum = field => data.daily.reduce((total, day) => total + day[field], 0);
+    pane.innerHTML = `<h3>Last 14 days: ${plural(sum('views'), 'view')}, ${plural(sum('faves'), 'fave')}, ${plural(sum('comments'), 'comment')}</h3>
+      ${columns(data.daily.map(day => ({value: day.views, label: String(Number(day.date.slice(-2))), tip: dayLabel(day.date) + ': ' + plural(day.views, 'view')})))}
+      <p>${plural(photo.views || 0, 'view')} in all.</p>
+      <h3>Where yesterday’s views came from</h3>${partProblem(data.domains, {2: 'Nothing was recorded yesterday.'}) || (data.domains.length ? hbars(data.domains.map(item => ({name: item.name, value: item.views}))) : '<p>Nothing was recorded yesterday.</p>')}`;
+    return;
+  }
+  const tag = name => data.exif.tags?.find(item => item.tag === name)?.value || '';
+  const biggest = Array.isArray(data.sizes) ? [...data.sizes].sort((a, b) => b.width * b.height - a.width * a.height)[0] : null;
+  const facts = [
+    ['Camera', data.exif.camera || [tag('Make'), tag('Model')].filter(Boolean).join(' ')], ['Lens', tag('LensModel') || tag('Lens')],
+    ['Shutter', tag('ExposureTime')], ['Aperture', tag('FNumber')], ['ISO', tag('ISO')], ['Focal length', tag('FocalLength')], ['Flash', tag('Flash')],
+    ['Taken', photo.takenUnknown ? '' : photo.taken], ['Size on Flickr', biggest ? count(biggest.width) + ' × ' + count(biggest.height) : ''],
+    ['Licence', photo.licenceName], ['Location', photo.place ? photo.place.lat + ', ' + photo.place.lon : ''],
+    ['Albums', data.places.albums?.map(item => item.title).join(', ')], ['Groups', data.places.groups?.map(item => item.title).join(', ')],
+  ].filter(([, value]) => value);
+  const rest = data.exif.tags || [];
+  pane.innerHTML = `${partProblem(data.exif, {2: 'Camera details are hidden for this photo.'})}
+    <dl class="facts">${facts.map(([name, value]) => `<dt>${esc(name)}</dt><dd>${esc(value)}</dd>`).join('')}</dl>
+    ${photo.place ? `<a href="https://www.openstreetmap.org/?mlat=${photo.place.lat}&mlon=${photo.place.lon}#map=15/${photo.place.lat}/${photo.place.lon}" target="_blank" rel="noopener noreferrer">Show on a map ↗</a>` : ''}
+    ${rest.length ? `<details><summary>All camera data (${count(rest.length)})</summary><dl class="facts">${rest.map(item => `<dt>${esc(item.label || item.tag)}</dt><dd>${esc(item.value)}</dd>`).join('')}</dl></details>` : ''}`;
+}
+
+function drawPeople(pane, data, photo, draft = '') {
+  const list = Array.isArray(data.comments) ? data.comments : [];
+  const faves = data.faves.people || [];
+  pane.innerHTML = `<h3>Comments (${count(list.length)})</h3>
+    ${partProblem(data.comments) || (list.length ? `<ul class="comments">${list.map(item => `<li><header><strong>${esc(item.author.name)}</strong><small>${esc(dayText(item.at))}</small>
+      <button type="button" class="link-button" data-uncomment="${esc(item.id)}">Delete</button></header><p>${esc(item.text)}</p></li>`).join('')}</ul>` : '<p>No comments yet.</p>')}
+    <label>Reply<textarea name="comment" rows="2" maxlength="5000"></textarea></label>
+    <button type="button" class="button" data-comment disabled>Post comment</button>
+    <p class="dialog-error" data-comment-error role="alert" hidden></p>
+    <h3>Faves (${count(data.faves.total || 0)})</h3>
+    ${partProblem(data.faves) || (faves.length ? `<p>${esc(faves.map(item => item.name).join(', '))}${data.faves.total > faves.length ? ' and ' + count(data.faves.total - faves.length) + ' more' : ''}</p>` : '<p>No faves yet.</p>')}`;
+  const box = pane.querySelector('textarea'), post = pane.querySelector('[data-comment]'), problem = pane.querySelector('[data-comment-error]');
+  box.oninput = () => { post.disabled = !box.value.trim(); };
+  box.value = draft;
+  box.oninput();
+  const send = async (button, payload, message) => {
+    button.disabled = true;
+    problem.hidden = true;
+    try {
+      const result = await api('/api/comments', {photoId: photo.id, ...payload});
+      const saved = state.library.get(photo.id);
+      if (saved && Array.isArray(result.comments)) saved.comments = result.comments.length;
+      if (pane.isConnected) drawPeople(pane, {...data, comments: result.comments}, photo, payload.action === 'add' ? '' : box.value);
+      showNotice(message, 'success');
+    } catch (error) {
+      problem.textContent = error.message;
+      problem.hidden = false;
+      button.disabled = false;
+    }
+  };
+  post.onclick = () => send(post, {action: 'add', text: box.value}, 'Comment posted.');
+  // Deleting a comment can't be undone, so the first click only asks.
+  for (const button of pane.querySelectorAll('[data-uncomment]')) button.onclick = event => {
+    if (event.detail > 1) return; // a double-click isn't an answer
+    if (button.dataset.sure) return send(button, {action: 'delete', commentId: button.dataset.uncomment}, 'Comment deleted.');
+    button.dataset.sure = '1';
+    button.textContent = 'Delete for good?';
+  };
 }
 preview.request = 0;
 modal.addEventListener('close', () => { preview.request++; });
@@ -799,7 +952,7 @@ async function runWork(label, total, run, destination) {
       catch (error) { report.issues.push('Library refresh failed. ' + error.message); }
     }
     stopWorkClock();
-    workProgress(label + ' · ' + summary(report) + (report.issues.length ? ' · See activity for details' : ''), accounted, total);
+    workProgress(label + ' · ' + summary(report) + (report.note ? ' · ' + report.note : '') + (report.issues.length ? ' · See activity for details' : ''), accounted, total);
     $('closeWork').hidden = false;
     state.busy = false;
     render();
@@ -835,7 +988,7 @@ async function flickrRoom(report, calls) {
 
 // Roughly how many Flickr calls one bulk edit takes (Flickr has no call that edits many photos).
 const editCalls = edit => ('title' in edit || 'description' in edit ? 1 : 0) + ('taken' in edit ? 1 : 0) +
-  (edit.addTags?.length ? 1 : 0) + (edit.removeTags?.length ? 2 : 0) || 1;
+  (edit.addTags?.length ? 1 : 0) + (edit.removeTags?.length ? 2 : 0) + ('license' in edit ? 1 : 0) + ('place' in edit ? 1 : 0) || 1;
 
 // What needs fixing: checks can be switched off, and photos marked as fine for a check are left
 // out of it. Both are remembered in this browser.
@@ -890,15 +1043,17 @@ function addResult(report, data, length) {
   report.issues.push(...errors);
 }
 
-async function batches(report, action, ids, extra = {}) {
-  for (let index = 0; index < ids.length && !state.stop; index += 25) {
-    const photoIds = ids.slice(index, index + 25);
-    workProgress(report.label + ' · batch ' + count(Math.floor(index / 25) + 1), report.done + report.failed, report.total);
+// extra can be a function of the batch's ids. onResult sees each answer and returns false to stop early.
+async function batches(report, action, ids, extra = {}, {size = 25, onResult} = {}) {
+  for (let index = 0; index < ids.length && !state.stop; index += size) {
+    const photoIds = ids.slice(index, index + size);
+    workProgress(report.label + ' · batch ' + count(Math.floor(index / size) + 1), report.done + report.failed, report.total);
     // Visibility reads the photo and its permissions before changing them; a move adds then removes.
     if (!await flickrRoom(report, photoIds.length * ({visibility:3, move:2}[action] || 1))) break;
     try {
-      const result = await api('/api/organize', {action, photoIds, ...extra});
+      const result = await api('/api/organize', {action, photoIds, ...(typeof extra === 'function' ? extra(photoIds) : extra)});
       addResult(report, result, photoIds.length);
+      if (onResult?.(result) === false) break;
     } catch (error) {
       if (error.httpStatus >= 400 && error.httpStatus < 500) {
         report.failed += photoIds.length;
@@ -1055,6 +1210,245 @@ function selectedPhotos() {
   return list.map(photo => ({...photo, title: photo.rawTitle ?? photo.title}));
 }
 
+const photoTools = ['setLicence', 'setPlace', 'shareGroup', 'setSafety', 'rotatePhotos', 'downloadPhotos'];
+const gridSizeKey = 'flickrManager.gridSize';
+const gridSize = () => { const size = remembered(gridSizeKey, 'medium'); return ['small', 'large'].includes(size) ? size : 'medium'; };
+const fileSize = bytes => bytes >= 1073741824 ? (bytes / 1073741824).toFixed(1).replace('.0', '') + ' GB' : Math.round(bytes / 1048576).toLocaleString() + ' MB';
+const samePlace = (a, b) => a === b || Boolean(a && b && Math.abs(a.lat - b.lat) < 1e-5 && Math.abs(a.lon - b.lon) < 1e-5);
+const photosText = n => count(n) + (n === 1 ? ' photo' : ' photos');
+function toolReady() {
+  if (state.connected && !state.photoTools) {
+    dialog('Restart Flickr Manager', '<p>The running launcher is an older version. Close it and open ' + launcher() + ' again to use this.</p>');
+    return false;
+  }
+  return bulkReady();
+}
+
+function setLicence() {
+  if (!toolReady()) return;
+  const photos = selectedPhotos();
+  const names = Object.entries(state.licences || {}).filter(([id]) => id !== '7');
+  if (!names.length) return showError('Flickr didn’t send its list of licences. Refresh the library and try again.');
+  const now = new Map();
+  for (const photo of photos) now.set(photo.license, (now.get(photo.license) || 0) + 1);
+  const mix = [...now].sort((a, b) => b[1] - a[1]).map(([id, n]) => count(n) + ' ' + (state.licences[id] || 'unknown')).join(' · ');
+  dialog('Change licence', `<p>${esc(photosText(photos.length))} selected. Now: ${esc(mix)}.</p>
+    <label>New licence<select name="license" required><option value="">Choose a licence…</option>${names.map(([id, name]) => `<option value="${esc(id)}">${esc(name)}</option>`).join('')}</select></label>
+    <p class="callout warn" id="licenceNote" hidden>Creative Commons and public domain licences let other people reuse these photos. You can change it back later, but anyone who already used a photo under this licence can keep using it.</p>`,
+  'Change licence', async form => {
+    const license = form.get('license');
+    if (!license) throw Error('Choose a licence.');
+    // A photo whose licence Flickr didn't send is left out, because Undo couldn't put it back.
+    const edits = photos.filter(photo => photo.license !== undefined && photo.license !== license).map(photo => ({id: photo.id, license}));
+    if (!edits.length) throw Error('Every selected photo already has that licence.');
+    modal.close();
+    await runWork('Change licence', edits.length, report => editBatches(report, edits));
+  });
+  const field = $('dialogForm').elements.license;
+  field.onchange = () => { $('licenceNote').hidden = !field.value || field.value === '0'; };
+}
+
+const placesKey = 'flickrManager.places';
+const savedPlaces = () => { try { const list = JSON.parse(remembered(placesKey, '[]')); return Array.isArray(list) ? list.filter(item => item && Number.isFinite(item.lat) && Number.isFinite(item.lon)) : []; } catch { return []; } };
+function setPlace() {
+  if (!toolReady()) return;
+  const photos = selectedPhotos();
+  const placed = photos.filter(photo => photo.place).length;
+  // Places offered: ones named here before, then the spots most of your photos already have.
+  const spots = new Map();
+  for (const photo of state.library.values()) if (photo.place) {
+    const key = photo.place.lat.toFixed(4) + ', ' + photo.place.lon.toFixed(4);
+    const spot = spots.get(key) || {lat: photo.place.lat, lon: photo.place.lon, name: key, n: 0};
+    spot.n++;
+    spots.set(key, spot);
+  }
+  const offers = [...savedPlaces(), ...[...spots.values()].sort((a, b) => b.n - a.n).slice(0, 4).map(spot => ({...spot, name: spot.name + ' (' + photosText(spot.n) + ')'}))];
+  dialog('Set location', `<p>${esc(photosText(photos.length))} selected${placed ? `, ${esc(count(placed))} with a location already` : ''}.</p>
+    <label>Coordinates or a map link<input name="place" autocomplete="off" spellcheck="false" placeholder="-33.8599, 151.2110">
+      <small>In Google Maps, right-click the spot and click the numbers at the top to copy them, or paste the page’s link.</small></label>
+    <p id="placeFound" role="status"></p>
+    ${offers.length ? `<div class="presets">${offers.map((spot, index) => `<button type="button" class="chip" data-spot="${index}">${esc(spot.name)}</button>`).join('')}</div>` : ''}
+    <label>Name this place <small>Optional. It’s offered here next time, only on this computer.</small><input name="placeName" maxlength="60" autocomplete="off"></label>
+    ${placed ? `<label class="remember"><input type="checkbox" name="keepPlaced" checked> Leave photos that already have a location</label>
+      <label class="remember"><input type="checkbox" name="clearPlace"> Remove the location instead <small>If you undo this, the location goes back with your account’s usual privacy.</small></label>` : ''}
+    <p class="callout">Who can see it follows the location privacy you’ve set on Flickr. Think twice before adding your home.</p>`,
+  'Set location', async form => {
+    const clear = form.has('clearPlace');
+    const spot = Bulk.parsePlace(form.get('place'));
+    if (!clear && !spot) throw Error('Paste coordinates like -33.8599, 151.2110, or a map link that has them.');
+    const place = clear ? null : {...spot, accuracy: 16};
+    const edits = photos.filter(photo => photo.place !== undefined && (clear ? photo.place : !samePlace(photo.place, place) && !(form.has('keepPlaced') && photo.place))).map(photo => ({id: photo.id, place}));
+    if (!edits.length) throw Error(clear ? 'None of these photos have a location.' : 'Every selected photo already has a location. Untick “Leave photos that already have a location” to replace it.');
+    const name = form.get('placeName').trim();
+    if (name && spot) remember(placesKey, JSON.stringify([{name, ...spot}, ...savedPlaces().filter(item => item.name !== name)].slice(0, 12)));
+    modal.close();
+    await runWork(clear ? 'Remove location' : 'Set location', edits.length, report => editBatches(report, edits));
+  });
+  const form = $('dialogForm');
+  const update = () => {
+    const clear = Boolean(form.elements.clearPlace?.checked);
+    form.elements.place.disabled = form.elements.placeName.disabled = clear;
+    if (form.elements.keepPlaced) form.elements.keepPlaced.disabled = clear;
+    const spot = clear ? null : Bulk.parsePlace(form.elements.place.value);
+    $('submitDialog').textContent = clear ? 'Remove location' : 'Set location';
+    $('placeFound').innerHTML = spot ? `Found ${spot.lat}, ${spot.lon}. <a href="https://www.openstreetmap.org/?mlat=${spot.lat}&mlon=${spot.lon}#map=16/${spot.lat}/${spot.lon}" target="_blank" rel="noopener noreferrer">Check it on a map ↗</a>` :
+      !clear && form.elements.place.value.trim() ? 'No coordinates in that yet. Short maps.app.goo.gl links don’t have any, so open the link first and copy the long one.' : '';
+  };
+  form.oninput = form.onchange = update;
+  for (const chip of form.querySelectorAll('[data-spot]')) chip.onclick = () => {
+    const spot = offers[Number(chip.dataset.spot)];
+    form.elements.place.value = spot.lat + ', ' + spot.lon;
+    update();
+  };
+}
+
+function setSafety() {
+  if (!toolReady()) return;
+  const ids = [...state.selected];
+  dialog('Safety and type', `<p>For ${esc(photosText(ids.length))}. Flickr doesn’t say what these are set to now, so each one is only changed if you choose something here. Undo doesn’t cover them.</p>
+    <label>Safety level<select name="level"><option value="">Leave as it is</option><option value="1">Safe: fine for everyone</option><option value="2">Moderate: partial nudity and similar</option><option value="3">Restricted: not for children or work</option></select></label>
+    <label>Type<select name="type"><option value="">Leave as it is</option><option value="1">Photo</option><option value="2">Screenshot</option><option value="3">Other: art, illustration, CGI</option><option value="4">Virtual photography: taken in a game</option></select></label>`,
+  'Apply', async form => {
+    const level = form.get('level'), type = form.get('type');
+    if (!level && !type) throw Error('Choose a safety level or a type.');
+    modal.close();
+    await runWork(level && type ? 'Change safety and type' : level ? 'Change safety level' : 'Change type', ids.length * (level && type ? 2 : 1), async report => {
+      if (level) await batches(report, 'safety', ids, {level});
+      if (type && !state.stop) await batches(report, 'content', ids, {type});
+    });
+  });
+}
+
+function rotatePhotos() {
+  if (!toolReady()) return;
+  const photos = selectedPhotos(), ids = photos.map(photo => photo.id);
+  dialog('Rotate photos', `<p>Rotates ${esc(photosText(ids.length))} on Flickr. To put them back, rotate them the other way.</p>
+    <fieldset class="segmented three"><legend class="sr-only">How far</legend>
+      <label><input type="radio" name="degrees" value="270"> ↺ Left</label><label><input type="radio" name="degrees" value="90" checked> ↻ Right</label><label><input type="radio" name="degrees" value="180"> Half turn</label></fieldset>
+    ${photos[0].thumb ? `<div class="rotate-preview"><img src="${esc(photos[0].thumb)}" alt="How the first photo will look"></div>` : ''}`,
+  'Rotate ' + photosText(ids.length), async form => {
+    const degrees = form.get('degrees');
+    modal.close();
+    await runWork('Rotate photos', ids.length, report => batches(report, 'rotate', ids, {degrees}));
+  });
+  const form = $('dialogForm');
+  const update = () => { const image = form.querySelector('.rotate-preview img'); if (image) image.style.rotate = form.elements.degrees.value + 'deg'; };
+  form.onchange = update;
+  update();
+}
+
+async function shareGroup() {
+  if (!toolReady()) return;
+  const ids = [...state.selected];
+  dialog('Add to a group', '<p id="gettingGroups">Getting your groups…</p>');
+  const waitingFor = $('gettingGroups'); // gone once this dialog is closed or replaced
+  let groups;
+  try { groups = (await api('/api/groups')).groups; }
+  catch (error) { if (waitingFor.isConnected) waitingFor.textContent = error.message; return; }
+  if (!modal.open || !waitingFor.isConnected) return;
+  if (!groups.length) return dialog('Add to a group', '<p>You haven’t joined any groups you can post to. Join one on <a href="https://www.flickr.com/groups/" target="_blank" rel="noopener noreferrer">flickr.com ↗</a> and try again.</p>');
+  const hidden = selectedPhotos().filter(photo => photo.privacy !== 'public').length;
+  dialog('Add to a group', `<label>Group<select name="group" required>${groups.map(group => `<option value="${esc(group.id)}">${esc(group.name)} (${esc(photosText(group.photos))})</option>`).join('')}</select></label>
+    <p>${esc(photosText(ids.length))} selected. Members of the group will see them. Many groups limit how many photos you can add each day or week, so this stops as soon as the group says you’ve reached it.</p>
+    ${hidden ? `<p class="callout warn">${esc(count(hidden))} of these ${hidden === 1 ? 'isn’t' : 'aren’t'} public.</p>` : ''}`,
+  'Add to group', async form => {
+    const group = groups.find(item => item.id === form.get('group'));
+    modal.close();
+    let waiting = 0;
+    await runWork('Add to ' + group.name, ids.length, report => batches(report, 'group', ids, {groupId: group.id}, {size: 10, onResult: result => {
+      waiting += result.waiting || 0;
+      report.note = [waiting && count(waiting) + ' waiting for a moderator', result.stopped && 'stopped: ' + result.stopped].filter(Boolean).join(' · ');
+      return !result.stopped;
+    }}));
+  });
+}
+
+function downloadPhotos() {
+  if (!toolReady()) return;
+  const photos = selectedPhotos();
+  const titles = new Map(photos.map(photo => [photo.id, photo.title]));
+  dialog('Download originals', `<p>Saves ${esc(photosText(photos.length))} at full size, named after ${photos.length === 1 ? 'its title' : 'their titles'}.</p>
+    <label>Folder name<input name="folder" maxlength="100" required value="${esc(currentAlbum()?.title || 'Photos')}"><small>It goes in Downloads, inside Flickr Manager. Photos already saved there are skipped.</small></label>
+    <p class="callout">Originals are big: ${esc(photosText(photos.length))} at about 10 MB each would be ${esc(fileSize(photos.length * 10 * 1048576))}.</p>`,
+  'Download ' + photosText(photos.length), async form => {
+    const folder = form.get('folder').trim();
+    if (!folder) throw Error('Enter a folder name.');
+    modal.close();
+    let kept = 0, smaller = 0;
+    await runWork('Download originals', photos.length, report => batches(report, 'download', photos.map(photo => photo.id),
+      ids => ({folder, titles: Object.fromEntries(ids.map(id => [id, titles.get(id) || '']))}), {size: 10, onResult: result => {
+        kept += result.kept || 0;
+        smaller += result.smaller || 0;
+        report.note = ['saved in ' + result.folder, kept && count(kept) + ' already there', smaller && count(smaller) + ' only available smaller than the original'].filter(Boolean).join(' · ');
+      }}));
+  });
+}
+
+function saveAlbumOrder() {
+  if (!state.connected || state.busy) return;
+  const albums = sortAlbums(state.albums, remembered(albumSortKey, 'flickr'));
+  const label = $('albumSort').selectedOptions[0].textContent;
+  dialog('Change the album order on Flickr', `<p>Puts your ${esc(count(albums.length))} albums in this order (${esc(label)}) for everyone who visits your Flickr page:</p>
+    <ol class="order-list">${albums.slice(0, 8).map(album => `<li>${esc(album.title)}</li>`).join('')}</ol>${albums.length > 8 ? `<p>…and ${esc(count(albums.length - 8))} more.</p>` : ''}
+    <p>This replaces the order they’re in now. Undo doesn’t cover it.</p>`, 'Change order', async () => {
+    await api('/api/albums', {action: 'order', albumIds: albums.map(album => album.id)});
+    modal.close();
+    remember(albumSortKey, 'flickr');
+    await refreshLibrary();
+    showNotice('Your albums are in the new order on Flickr.', 'success');
+  });
+}
+
+// Comments on your photos. Flickr asks apps to look at most once an hour, so the server keeps the last answer.
+const feedSeenKey = 'flickrManager.feedSeen';
+async function loadFeed() {
+  if (!state.connected || state.feedLoading) return;
+  state.feedLoading = true;
+  state.feedError = '';
+  if (state.view === 'feed') render();
+  try {
+    state.feed = await api('/api/feed');
+  } catch (error) { state.feedError = error.message; }
+  finally {
+    state.feedLoading = false;
+    drawFeedCount();
+    if (state.view === 'feed') render();
+  }
+}
+function drawFeedCount() {
+  const seen = Number(remembered(feedSeenKey, '0')) || 0;
+  const fresh = (state.feed?.events || []).filter(event => !event.mine && event.at > seen).length;
+  $('feedCount').textContent = fresh ? count(fresh) + ' new' : '';
+}
+function renderFeed() {
+  const events = state.feed?.events || [];
+  $('refreshFeed').hidden = !state.connected;
+  // Flickr only wants this asked for once an hour, so the button waits until there could be something new.
+  $('refreshFeed').disabled = Boolean(state.feedLoading) || Boolean(state.feed && Date.now() - state.feed.fetched < 60 * 60 * 1000);
+  $('refreshFeed').title = 'Flickr allows one check an hour';
+  $('feedUpdated').textContent = state.feed ? 'Checked ' + new Date(state.feed.fetched).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : '';
+  const empty = !state.connected ? 'Log in to see comments on your photos.' : state.feedLoading && !state.feed ? 'Asking Flickr…' :
+    state.feedError || 'Nothing new in the last 30 days.';
+  const what = {comment: 'commented on', fave: 'faved', note: 'left a note on'};
+  $('feedList').innerHTML = events.map(event => {
+    const photo = state.library.get(event.photoId);
+    const title = event.title || photo?.title || 'a photo';
+    return `<li><button type="button" class="thumb-button" data-feed="${esc(event.photoId)}" aria-label="Open ${esc(title)}">${photo?.thumb ? `<img src="${esc(photo.thumb)}" alt="" loading="lazy">` : ''}</button>
+      <div><strong>${esc(event.mine ? 'You' : event.who)}</strong> ${esc(what[event.type] || 'did something on')} “${esc(title)}”
+      <small> · ${esc(event.at ? whenText(event.at * 1000) : '')}</small>${event.text ? `<p>${esc(event.text)}</p>` : ''}</div></li>`;
+  }).join('') || `<li class="feed-empty"><p>${esc(empty)}</p></li>`;
+  if (events.length) {
+    remember(feedSeenKey, String(Math.max(...events.map(event => event.at))));
+    drawFeedCount();
+  }
+}
+$('feedList').onclick = event => {
+  const button = event.target.closest('[data-feed]');
+  if (!button) return;
+  if (state.library.has(button.dataset.feed)) preview(button.dataset.feed, 'people');
+  else showNotice('That photo isn’t in the library list. Refresh the library and try again.');
+};
+
 function bulkReady() {
   if (!state.connected) { connectPrompt(); return false; }
   if (!state.bulkEdit) {
@@ -1073,7 +1467,8 @@ async function saveBackup(label, ids) {
   if (!state.tagNames) await loadTagNames().catch(() => {});
   const photos = [...new Set(ids)].map(id => state.library.get(String(id))).filter(Boolean).map(photo => ({
     id: photo.id, title: photo.rawTitle ?? '', description: photo.description ?? '',
-    tags: (photo.tags || []).map(tagName), taken: /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(photo.taken || '') ? photo.taken : ''
+    tags: (photo.tags || []).map(tagName), taken: /^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/.test(photo.taken || '') ? photo.taken : '',
+    license: photo.license, place: photo.place
   }));
   if (!photos.length) return '';
   try { return (await api('/api/backups', {label, photos})).id; }
@@ -1095,6 +1490,9 @@ async function restorePlan(id) {
     if (saved.taken && photo.taken !== saved.taken) edit.taken = saved.taken;
     // Flickr always keeps a date taken, so a photo that had none can't go back to none.
     if (!saved.taken && photo.taken) dated++;
+    // Flickr won't let anyone choose licence 7, so that one can't be put back.
+    if (saved.license !== undefined && saved.license !== '7' && photo.license !== undefined && photo.license !== saved.license) edit.license = saved.license;
+    if (saved.place !== undefined && photo.place !== undefined && !samePlace(saved.place, photo.place)) edit.place = saved.place;
     const have = new Set((photo.tags || []).map(cleanTagName));
     const want = new Map(saved.tags.map(tag => [cleanTagName(tag), tag]));
     const add = [...want].filter(([clean]) => clean && !have.has(clean)).map(([, raw]) => raw);
@@ -1121,7 +1519,7 @@ async function confirmRestore(id) {
   const skipped = (missing ? `<p>${esc(count(missing))} ${missing === 1 ? 'photo is' : 'photos are'} no longer in your library, so ${missing === 1 ? 'it’s' : 'they’re'} skipped.</p>` : '') +
     (dated ? `<p>${esc(count(dated))} ${dated === 1 ? 'photo' : 'photos'} had no date taken before. Flickr always keeps a date, so ${dated === 1 ? 'it keeps' : 'they keep'} the one ${dated === 1 ? 'it has' : 'they have'} now.</p>` : '');
   if (!edits.length) return dialog('Undo “' + backup.label + '”', '<p>Nothing to undo. These photos already match the backup from ' + esc(whenText(backup.created)) + '.</p>' + skipped);
-  dialog('Undo “' + backup.label + '”', `<p>${esc(count(edits.length))} ${edits.length === 1 ? 'photo goes' : 'photos go'} back to the titles, descriptions, tags and dates ${edits.length === 1 ? 'it' : 'they'} had on ${esc(whenText(backup.created))}.</p>` +
+  dialog('Undo “' + backup.label + '”', `<p>${esc(count(edits.length))} ${edits.length === 1 ? 'photo goes' : 'photos go'} back to the titles, descriptions, tags, dates, licences and locations ${edits.length === 1 ? 'it' : 'they'} had on ${esc(whenText(backup.created))}.</p>` +
     skipped + '<p>How they are now is backed up first, so you can undo this too.</p>', 'Undo changes', async () => {
     modal.close();
     await runWork('Undo · ' + backup.label, edits.length, report => editBatches(report, edits));
@@ -1130,11 +1528,13 @@ async function confirmRestore(id) {
 
 async function backupsDialog() {
   if (!state.connected) return connectPrompt();
-  dialog('Backups', '<p>Loading…</p>');
+  dialog('Backups', '<p id="gettingBackups">Loading…</p>');
+  const waitingFor = $('gettingBackups');
   let backups;
   try { backups = (await api('/api/backups')).backups; }
-  catch (error) { $('dialogBody').innerHTML = '<p>' + esc(error.message) + '</p>'; return; }
-  $('dialogBody').innerHTML = '<p>Before every bulk edit and tag change, Flickr Manager saves the titles, descriptions, tags and dates it’s about to change. Undo puts them back. The last 50 are kept on this computer.</p>' +
+  catch (error) { if (waitingFor.isConnected) waitingFor.textContent = error.message; return; }
+  if (!waitingFor.isConnected) return;
+  $('dialogBody').innerHTML = '<p>Before every bulk edit and tag change, Flickr Manager saves the titles, descriptions, tags, dates, licences and locations it’s about to change. Undo puts them back. The last 50 are kept on this computer.</p>' +
     (backups.length ? '<ul class="backup-list">' + backups.map(backup => `<li><div><strong>${esc(backup.label)}</strong>
       <small>${esc(whenText(backup.created))} · ${esc(count(backup.count))} ${backup.count === 1 ? 'photo' : 'photos'}</small></div>
       <div class="row"><button class="button" type="button" data-restore="${esc(backup.id)}">Undo</button>
@@ -1196,6 +1596,10 @@ function showPlan(plan, noun) {
     (unchanged ? ' · ' + count(unchanged) + ' unchanged' : '') + (plan.errors ? ' · ' + count(plan.errors) + ' skipped' : '');
   $('previewWarnings').hidden = !plan.warnings.length;
   $('previewWarnings').textContent = plan.warnings.join(' ');
+  // Being asked for something you haven't typed yet isn't a problem, so it doesn't look like one.
+  const asking = plan.warnings.every(warning => /^(Enter|Choose) /.test(warning));
+  $('previewWarnings').classList.toggle('gentle', asking);
+  $('previewWarnings').classList.toggle('warn', !asking);
   $('submitDialog').disabled = !plan.changed;
   $('submitDialog').textContent = plan.changed ? noun(plan.changed) : 'Nothing to change';
 }
@@ -1616,7 +2020,7 @@ async function loadStats(force = false) {
   state.statsError = '';
   if (state.view === 'stats') render();
   try {
-    state.stats = await api('/api/stats' + (force ? '?force=1' : ''));
+    [state.stats, state.account] = await Promise.all([api('/api/stats' + (force ? '?force=1' : '')), state.account || api('/api/account').catch(() => null)]);
   } catch (error) {
     state.statsError = error.message;
   } finally {
@@ -1675,8 +2079,13 @@ const stackBar = (shares, total) =>
 const fullDay = date => new Date(date + 'T00:00:00Z').toLocaleDateString(undefined, {weekday:'short', day:'numeric', month:'short', year:'numeric', timeZone:'UTC'});
 const plural = (n, word) => count(n) + ' ' + word + (n === 1 ? '' : 's');
 
+// Only the period is worth showing beside a panel's title: “Views · last 14 days” gives “last 14 days”.
+const panelPeriod = eyebrow => {
+  const period = /^(?:Views|Engagement|Library) · (last .*|all time|\w{3}, .*)$/i.exec(eyebrow)?.[1];
+  return period ? ` <small>${esc(period)}</small>` : '';
+};
 const panel = (eyebrow, title, finding, body, wide = false) =>
-  `<article class="panel${wide ? ' span-2' : ''}"><h3><small>${esc(eyebrow)}</small>${esc(title)}</h3>${finding ? `<p class="finding">${finding}</p>` : ''}${body}</article>`;
+  `<article class="panel${wide ? ' span-2' : ''}"><h3>${esc(title)}${panelPeriod(eyebrow)}</h3>${finding ? `<p class="finding">${finding}</p>` : ''}${body}</article>`;
 
 function renderStats() {
   const photos = [...state.library.values()];
@@ -1706,6 +2115,30 @@ function renderStats() {
   ].join('');
 
   const panels = [];
+  let healthShown = false;
+  const pushHealth = () => {
+    healthShown = true;
+    // Library health: each row shows its photos, opens the tool that fixes them, or stops being counted.
+    const fixable = new Set(['noDescription', 'noTags', 'untitled', 'camera', 'noDate', 'dateIssue', 'unfiled']);
+    const health = counted.map(key => ({key, name: healthNames[key], value: photos.filter(checks[key]).length}));
+    const worst = health.reduce((best, row) => row.value > best.value ? row : best, health[0] || {value: 0});
+    const hiddenRows = prefs.hidden.filter(key => healthNames[key]);
+    const fineCount = Object.values(prefs.fine).reduce((sum, ids) => sum + ids.length, 0);
+    const dateReasons = new Map();
+    for (const photo of photos) if (checks.dateIssue(photo)) {
+      const reason = Bulk.dateProblem(photo);
+      dateReasons.set(reason, (dateReasons.get(reason) || 0) + 1);
+    }
+    panels.push(panel('Library · health', 'What needs fixing', worst.value ? `${count(worst.value)} photos (${percent(worst.value, total)}) have ${worst.name.toLowerCase()}.` : 'Nothing needs fixing. Nice and tidy.',
+      `<ul class="health">${health.map(row => `<li><span>${esc(row.name)}${row.key === 'dateIssue' && dateReasons.size ? `<small>${esc([...dateReasons].map(([reason, n]) => reason + ' ' + count(n)).join(' · '))}</small>` : ''}</span>
+        <b>${count(row.value)}</b>
+        <span class="health-actions">${row.value ? `<button class="button" type="button" data-health="${row.key}">Show</button>` : '<span></span>'}${row.value && fixable.has(row.key) ? `<button class="button" type="button" data-health-fix="${row.key}">Fix…</button>` : '<span></span>'}
+        <button class="square subtle" type="button" data-health-hide="${row.key}" aria-label="Stop counting ${esc(row.name.toLowerCase())}" title="Stop counting this">×</button></span></li>`).join('')}</ul>
+      ${hiddenRows.length ? `<p class="note health-note">Not counted: ${esc(hiddenRows.map(key => healthNames[key]).join(', '))}. <button class="link-button" type="button" data-health-unhide>Count them again</button></p>` : ''}
+      ${fineCount ? `<p class="note health-note">${count(fineCount)} ${fineCount === 1 ? 'photo is' : 'photos are'} marked as fine and left out. <button class="link-button" type="button" data-health-unfine>Count ${fineCount === 1 ? 'it' : 'them'} again</button></p>` : ''}
+      <p class="note">Select photos in a check’s list and choose <strong>Mark as fine</strong> to leave them out of it.</p>`)
+    );
+  };
   // Views over time, from Flickr.
   if (!state.connected) {
     panels.push(panel('Views', 'How people find your photos', '', '<p class="panel-empty">Log in to see views from Flickr. <button class="button" type="button" data-stats-login>Log in to Flickr</button></p>', true));
@@ -1720,12 +2153,15 @@ function renderStats() {
     panels.push(panel('Views · last 14 days', 'Views per day', finding,
       columns(daily.map((day, index) => ({value: day.views, label: String(Number(day.date.slice(-2))), tip: `${dayLabel(day.date)}: ${count(day.views)} views`, role: index < 7 ? 'muted' : ''}))) +
       '<p class="note">Faded bars are the week before. Flickr counts days from midnight GMT and keeps 28 days.</p>', true));
+    pushHealth();
     const popular = stats.popular.length ? stats.popular : [...photos].filter(photo => photo.views).sort((a, b) => b.views - a.views).slice(0, 12);
     panels.push(panel('Views · all time', 'Most viewed photos', popular.length ? `“${esc(popular[0].title || 'Untitled')}” leads with ${count(popular[0].views)} views.` : '',
-      popular.length ? gallery(popular, photo => [plural(photo.views, 'view')]) : '<p class="panel-empty">No views recorded yet.</p>'));
+      popular.length ? gallery(popular, photo => [plural(photo.views, 'view')]) : '<p class="panel-empty">No views recorded yet.</p>', true));
     panels.push(panel('Views · ' + dayLabel(stats.domainsDate), 'Where views came from', stats.domains.length ? `Most views came from ${esc(stats.domains[0].name)}.` : '',
       stats.domains.length ? hbars(stats.domains.map(domain => ({name: domain.name, value: domain.views}))) : '<p class="panel-empty">No referrers were recorded for that day.</p>'));
   }
+
+  if (!healthShown) pushHealth();
 
   // Uploads per year, highlighting this year and last year.
   const years = new Map();
@@ -1782,7 +2218,7 @@ function renderStats() {
     const loved = photos.filter(photo => photo.faves || photo.comments)
       .sort((a, b) => (b.faves || 0) - (a.faves || 0) || (b.comments || 0) - (a.comments || 0)).slice(0, 12);
     panels.push(panel('Engagement · all time', 'Most faved photos', loved.length ? `${plural(faves, 'fave')} and ${plural(comments, 'comment')} across your library. “${esc(loved[0].title || 'Untitled')}” leads with ${plural(loved[0].faves || 0, 'fave')}.` : '',
-      loved.length ? gallery(loved, photo => [plural(photo.faves || 0, 'fave'), plural(photo.comments || 0, 'comment')]) : '<p class="panel-empty">No faves or comments yet.</p>'));
+      loved.length ? gallery(loved, photo => [plural(photo.faves || 0, 'fave'), plural(photo.comments || 0, 'comment')]) : '<p class="panel-empty">No faves or comments yet.</p>', true));
   }
 
   // The days with the most photos taken, which are usually events and shoots. Dates that look wrong are left out.
@@ -1812,34 +2248,23 @@ function renderStats() {
     const licences = new Map();
     for (const photo of photos) if (photo.license !== undefined) licences.set(photo.license, (licences.get(photo.license) || 0) + 1);
     const rows = [...licences].map(([id, value]) => ({key: id, name: state.licences?.[id] || 'Licence ' + id, value})).sort((a, b) => b.value - a.value);
-    panels.push(panel('Library · licences', 'How your photos are licensed', `${percent(rows[0].value, total)} of your photos are under “${esc(rows[0].name)}”.`, hbars(rows)));
+    panels.push(panel('Library · licences', 'How your photos are licensed', `${percent(rows[0].value, total)} of your photos are under “${esc(rows[0].name)}”.`, hbars(rows.map(row => ({...row, key: 'license:' + row.key})), 'stats-search')));
   }
   if (photos.some(photo => photo.located !== undefined)) {
     const located = photos.filter(photo => photo.located).length;
     panels.push(panel('Library · location', 'Photos on the map', located ? `${plural(located, 'photo')} (${percent(located, total)}) have a location.` : 'None of your photos have a location yet.',
-      stackBar([{name: 'Has a location', value: located, color: 'var(--cat-2)'}, {name: 'No location', value: total - located, color: 'var(--line)'}], total)));
+      stackBar([{name: 'Has a location', value: located, color: 'var(--cat-2)'}, {name: 'No location', value: total - located, color: 'var(--line)'}], total) +
+      (located < total ? '<p class="note"><button class="link-button" type="button" data-stats-search="-has:location">Show photos with no location</button></p>' : '')));
+  }
+  const account = state.account;
+  if (account?.plan && !account.plan.error) {
+    const biggest = account.limits?.maxUpload || account.plan.maxBytes;
+    panels.push(panel('Account', 'Your Flickr plan', account.plan.pro ? 'You’re on Flickr Pro.' : 'You’re on a free Flickr account.', `<dl class="facts">
+      <dt>Photos</dt><dd>${count(total)}</dd><dt>Videos</dt><dd>${count(account.plan.videos)}</dd>
+      ${biggest ? `<dt>Largest photo Flickr takes</dt><dd>${fileSize(biggest)}</dd>` : ''}
+      ${account.plan.usedBytes ? `<dt>Uploaded this month</dt><dd>${fileSize(account.plan.usedBytes)}</dd>` : ''}</dl>`));
   }
 
-  // Library health: each row shows its photos, opens the tool that fixes them, or stops being counted.
-  const fixable = new Set(['noDescription', 'noTags', 'untitled', 'camera', 'noDate', 'dateIssue', 'unfiled']);
-  const health = counted.map(key => ({key, name: healthNames[key], value: photos.filter(checks[key]).length}));
-  const worst = health.reduce((best, row) => row.value > best.value ? row : best, health[0] || {value: 0});
-  const hiddenRows = prefs.hidden.filter(key => healthNames[key]);
-  const fineCount = Object.values(prefs.fine).reduce((sum, ids) => sum + ids.length, 0);
-  const dateReasons = new Map();
-  for (const photo of photos) if (checks.dateIssue(photo)) {
-    const reason = Bulk.dateProblem(photo);
-    dateReasons.set(reason, (dateReasons.get(reason) || 0) + 1);
-  }
-  panels.push(panel('Library · health', 'What needs fixing', worst.value ? `${count(worst.value)} photos (${percent(worst.value, total)}) have ${worst.name.toLowerCase()}.` : 'Nothing needs fixing. Nice and tidy.',
-    `<ul class="health">${health.map(row => `<li><span>${esc(row.name)}${row.key === 'dateIssue' && dateReasons.size ? `<small>${esc([...dateReasons].map(([reason, n]) => reason + ' ' + count(n)).join(' · '))}</small>` : ''}</span>
-      <b>${count(row.value)}</b>
-      <span class="health-actions">${row.value ? `<button class="button" type="button" data-health="${row.key}">Show</button>` : '<span></span>'}${row.value && fixable.has(row.key) ? `<button class="button" type="button" data-health-fix="${row.key}">Fix…</button>` : '<span></span>'}
-      <button class="square subtle" type="button" data-health-hide="${row.key}" aria-label="Stop counting ${esc(row.name.toLowerCase())}" title="Stop counting this">×</button></span></li>`).join('')}</ul>
-    ${hiddenRows.length ? `<p class="note health-note">Not counted: ${esc(hiddenRows.map(key => healthNames[key]).join(', '))}. <button class="link-button" type="button" data-health-unhide>Count them again</button></p>` : ''}
-    ${fineCount ? `<p class="note health-note">${count(fineCount)} ${fineCount === 1 ? 'photo is' : 'photos are'} marked as fine and left out. <button class="link-button" type="button" data-health-unfine>Count ${fineCount === 1 ? 'it' : 'them'} again</button></p>` : ''}
-    <p class="note">Select photos in a check’s list and choose <strong>Mark as fine</strong> to leave them out of it.</p>`)
-  );
   $('statsGrid').innerHTML = panels.join('');
 }
 
@@ -2818,6 +3243,30 @@ $('editDetails').onclick = editDetails;
 $('editDates').onclick = () => editDates();
 $('renamePhotos').onclick = () => renamePhotos();
 $('editEach').onclick = editEach;
+$('setLicence').onclick = setLicence;
+$('setPlace').onclick = setPlace;
+$('setSafety').onclick = setSafety;
+$('rotatePhotos').onclick = rotatePhotos;
+$('shareGroup').onclick = shareGroup;
+$('downloadPhotos').onclick = downloadPhotos;
+$('saveAlbumOrder').onclick = saveAlbumOrder;
+$('refreshFeed').onclick = () => loadFeed();
+$('gridSize').onchange = () => { remember(gridSizeKey, $('gridSize').value); render(); };
+// Selection menus close after a choice, a click elsewhere or Escape, and only one is open at a time.
+const menus = [$('albumMenu'), $('moreMenu')];
+for (const menu of menus) {
+  // Closing a dialog returns focus to where it was, and the menu's own buttons are hidden by then.
+  menu.addEventListener('click', event => { if (event.target.closest('.menu-items')) menu.querySelector('summary').focus(); }, true);
+  menu.addEventListener('keydown', event => {
+    if (event.key !== 'Escape' || !menu.open) return;
+    event.stopPropagation();
+    menu.open = false;
+    menu.querySelector('summary').focus();
+  });
+}
+document.addEventListener('click', event => {
+  for (const menu of menus) if (menu.open && event.target.closest('summary')?.parentElement !== menu) menu.open = false;
+});
 $('showSelected').onclick = () => {
   state.showSelected = !state.showSelected;
   state.page = 0;
@@ -2852,6 +3301,8 @@ const searchExamples = [
   [['after:2026-11-04', 'before:2026'], 'taken on or after, or before, a date'],
   [['starts:ZMO_', 'ends:_d1'], 'titles that start or end with this'],
   [['ext:jpeg', 'ext:none', '-ext:jpg'], 'titles ending in .jpeg, with no file ending, or leaving out .jpg'],
+  [['has:location', '-has:location'], 'photos with, or without, a location. Also has:comments, has:faves, has:views, has:date'],
+  [['license:0', 'licence:attribution'], 'photos under a licence, by its number or part of its name'],
   [['like:ZMO_001'], 'titles named the same way with any number: ZMO_002 and ZMO_150, but not ZMO001'],
   [['like:ZMO001 OR like:ZMO_001'], 'photos that match either side'],
 ];
@@ -2917,7 +3368,12 @@ $('credentialSettings').onclick = credentialSettings;
 $('connect').onclick = async () => {
   if (!state.connected) return connectPrompt();
   if (state.busy || state.uploadRunning) return showError('Wait for the current task to finish before logging out.');
-  try { await api('/api/disconnect', {}); location.reload(); }
+  try {
+    await api('/api/disconnect', {});
+    // Named places and the last comment seen belong to the account that's leaving.
+    try { for (const key of [placesKey, feedSeenKey]) localStorage.removeItem(key); } catch { /* storage is off */ }
+    location.reload();
+  }
   catch (error) { showError(error.message); }
 };
 $('refresh').onclick = async () => {
@@ -3337,6 +3793,7 @@ if (location.protocol !== 'file:') {
     state.bulkEdit = status.bulkEdit === true;
     state.tagTools = status.tagTools === true;
     state.dateEdit = status.dateEdit === true;
+    state.photoTools = status.photoTools === true;
     state.canRemember = Boolean(status.canRemember);
     state.rememberIn = status.rememberIn || '';
     state.platform = status.platform || '';
