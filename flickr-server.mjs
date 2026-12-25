@@ -1088,11 +1088,16 @@ async function commentAction(body, session) {
 
 // New comments and faves on your photos. Flickr asks apps to fetch this at most once an hour, so it's kept that long.
 const feedCache = new Map();
-async function activityFeed(session, force) {
+async function activityFeed(session) {
   const cached = feedCache.get(session.userId);
-  if (cached && Date.now() - cached.at < (force ? 60 * 1000 : 60 * 60 * 1000)) return cached.feed;
-  const { items } = await flickr('flickr.activity.userPhotos', { timeframe: '30d', per_page: 50 }, session);
-  const events = asArray(items?.item).filter(item => item.type === 'photo').flatMap(item => asArray(item.activity?.event).map(event => ({
+  if (cached && Date.now() - cached.at < 60 * 60 * 1000) return cached.feed;
+  const list = [];
+  for (let page = 1, last = 1; page <= last; page++) {
+    const { items } = await flickr('flickr.activity.userPhotos', { timeframe: '30d', per_page: 50, page }, session);
+    list.push(...asArray(items?.item));
+    last = Math.min(Number(items?.pages) || 1, 40); // up to 2,000 photos with news
+  }
+  const events = list.filter(item => item.type === 'photo').flatMap(item => asArray(item.activity?.event).map(event => ({
     type: String(event.type || ''), photoId: String(item.id), title: plain(item.title), who: event.realname || event.username || 'Someone',
     mine: event.user === session.userId, at: Number(event.dateadded) || 0, text: plainText(plain(event)).slice(0, 600),
   })));
@@ -1812,7 +1817,7 @@ async function handle(req, res) {
   if (method === 'GET' && path === '/api/photo') return reply(res, 200, photoDetails(await ownPhoto(url.searchParams.get('id'), session)));
   if (method === 'GET' && path === '/api/photo-more') return reply(res, 200, await photoMore(url.searchParams.get('id'), url.searchParams.get('part'), session));
   if (method === 'POST' && path === '/api/comments') return reply(res, 200, await commentAction(await json(req), session));
-  if (method === 'GET' && path === '/api/feed') return reply(res, 200, await activityFeed(session, url.searchParams.get('force') === '1'));
+  if (method === 'GET' && path === '/api/feed') return reply(res, 200, await activityFeed(session));
   if (method === 'GET' && path === '/api/groups') return reply(res, 200, { groups: await myGroups(session, url.searchParams.get('force') === '1') });
   if (method === 'GET' && path === '/api/account') return reply(res, 200, await accountInfo(session));
   if (method === 'POST' && path === '/api/photo') return reply(res, 200, await editPhoto(await json(req), session));

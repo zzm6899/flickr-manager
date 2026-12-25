@@ -167,3 +167,9 @@ test('a posted comment is not reported as failed when the list can’t be read b
   assert.ok(result.comments.error);
   assert.equal(server.flickr().comments.length, 2);
 });
+
+test('the feed reads every page', async () => {
+  const server = await signedIn({ env: { MOCK_FEED_PAGE: '1' } });
+  for (const photoId of ['5003', '5004']) await post(server, '/api/comments', { action: 'add', photoId, text: 'Hi' });
+  assert.equal((await get(server, '/api/feed')).events.length, 3);
+});

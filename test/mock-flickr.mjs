@@ -226,7 +226,8 @@ function rest(params) {
   }
   if (method === 'flickr.activity.userPhotos') {
     save();
-    return json({ items: { page: 1, pages: 1, item: comments.map(item => ({ type: 'photo', id: item.photo, title: { _content: db.photos.find(one => one.id === item.photo)?.title || '' },
+    const page = Number(params.get('page')) || 1, size = Number(process.env.MOCK_FEED_PAGE || 50);
+    return json({ items: { page, pages: Math.ceil(comments.length / size) || 1, item: comments.slice((page - 1) * size, page * size).map(item => ({ type: 'photo', id: item.photo, title: { _content: db.photos.find(one => one.id === item.photo)?.title || '' },
       activity: { event: [{ type: 'comment', user: item.author, username: item.authorname, dateadded: String(item.at), _content: item.text }] } })) }, stat: 'ok' });
   }
   if (method === 'flickr.stats.getPhotoStats') {

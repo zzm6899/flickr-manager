@@ -1401,13 +1401,13 @@ function saveAlbumOrder() {
 
 // Comments on your photos. Flickr asks apps to look at most once an hour, so the server keeps the last answer.
 const feedSeenKey = 'flickrManager.feedSeen';
-async function loadFeed(force = false) {
+async function loadFeed() {
   if (!state.connected || state.feedLoading) return;
   state.feedLoading = true;
   state.feedError = '';
   if (state.view === 'feed') render();
   try {
-    state.feed = await api('/api/feed' + (force ? '?force=1' : ''));
+    state.feed = await api('/api/feed');
   } catch (error) { state.feedError = error.message; }
   finally {
     state.feedLoading = false;
@@ -1423,7 +1423,9 @@ function drawFeedCount() {
 function renderFeed() {
   const events = state.feed?.events || [];
   $('refreshFeed').hidden = !state.connected;
-  $('refreshFeed').disabled = Boolean(state.feedLoading);
+  // Flickr only wants this asked for once an hour, so the button waits until there could be something new.
+  $('refreshFeed').disabled = Boolean(state.feedLoading) || Boolean(state.feed && Date.now() - state.feed.fetched < 60 * 60 * 1000);
+  $('refreshFeed').title = 'Flickr allows one check an hour';
   $('feedUpdated').textContent = state.feed ? 'Checked ' + new Date(state.feed.fetched).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'}) : '';
   const empty = !state.connected ? 'Log in to see comments on your photos.' : state.feedLoading && !state.feed ? 'Asking Flickr…' :
     state.feedError || 'Nothing new in the last 30 days.';
@@ -3248,7 +3250,7 @@ $('rotatePhotos').onclick = rotatePhotos;
 $('shareGroup').onclick = shareGroup;
 $('downloadPhotos').onclick = downloadPhotos;
 $('saveAlbumOrder').onclick = saveAlbumOrder;
-$('refreshFeed').onclick = () => loadFeed(true);
+$('refreshFeed').onclick = () => loadFeed();
 $('gridSize').onchange = () => { remember(gridSizeKey, $('gridSize').value); render(); };
 // Selection menus close after a choice, a click elsewhere or Escape, and only one is open at a time.
 const menus = [$('albumMenu'), $('moreMenu')];
