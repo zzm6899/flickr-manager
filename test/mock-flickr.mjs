@@ -161,7 +161,7 @@ function rest(params) {
     return json({ stat: 'ok' });
   }
   if (method === 'flickr.photos.licenses.getInfo') {
-    return json({ licenses: { license: [{ id: 0, name: 'All Rights Reserved', url: '' }, { id: 4, name: 'Attribution License', url: 'https://creativecommons.org/licenses/by/2.0/' }] }, stat: 'ok' });
+    return json({ licenses: { license: [{ id: 0, name: 'All Rights Reserved', url: '' }, { id: 4, name: 'Attribution License', url: 'https://creativecommons.org/licenses/by/2.0/' }, { id: 7, name: 'No known copyright restrictions', url: '' }, { id: 9, name: 'Public Domain Dedication (CC0)', url: '' }] }, stat: 'ok' });
   }
   if (method === 'flickr.photosets.removePhoto') {
     if (!album()?.photos.includes(params.get('photo_id'))) return failure(3, 'Photo not in set');
@@ -194,6 +194,47 @@ function rest(params) {
       .map((item, index) => ({ ...photoListItem(item), isprimary: (album.primary ? item.id === album.primary : index === 0) ? '1' : '0' }));
     return json({ photoset: { id: album.id, page: 1, pages: 1, total: list.length, photo: list }, stat: 'ok' });
   }
+  if (method === 'flickr.photosets.orderSets') {
+    const order = params.get('photoset_ids').split(',');
+    db.albums.sort((a, b) => (order.indexOf(a.id) + 1 || 1e9) - (order.indexOf(b.id) + 1 || 1e9));
+    save();
+    return json({ stat: 'ok' });
+  }
+  if (method === 'flickr.people.getUploadStatus') return json({ user: { id: USER.nsid, ispro: 1, username: { _content: USER.username },
+    bandwidth: { usedbytes: 734003200, unlimited: 1 }, filesize: { maxbytes: 209715200 }, videos: { uploaded: 3, remaining: 'lots' } }, stat: 'ok' });
+  if (method === 'flickr.people.getLimits') return json({ person: { nsid: USER.nsid, photos: { maxdisplaypx: 6144, maxupload: 209715200 } }, stat: 'ok' });
+  if (method === 'flickr.groups.pools.getGroups') {
+    if (Number(params.get('per_page')) > 400) return failure(1, 'per_page too large');
+    return json({ groups: { page: 1, pages: 1, total: 2, group: [{ nsid: '111@N20', name: 'Sydney Photos', photos: 5120, member_count: 900 }, { nsid: '222@N20', name: 'Cosplay Australia', photos: 88, member_count: 40 }] }, stat: 'ok' });
+  }
+  if (method === 'flickr.groups.pools.add') {
+    // The first group takes three photos; the second has a moderator.
+    const pool = (db.pools ||= {})[params.get('group_id')] ||= [];
+    if (pool.includes(params.get('photo_id'))) return failure(3, 'Photo already in pool');
+    if (params.get('group_id') === '111@N20' && pool.length >= 3) return save(), failure(5, 'Photo limit reached');
+    pool.push(params.get('photo_id'));
+    save();
+    return params.get('group_id') === '222@N20' ? failure(6, 'Your Photo has been added to the Pending Queue for this Pool') : json({ stat: 'ok' });
+  }
+  const comments = db.comments ||= [{ id: '99-5000-1', photo: '5000', author: '777@N01', authorname: 'Jess', text: 'Love the <b>light</b> &amp; colour', at: 1798000000 }];
+  const commentItem = item => ({ id: item.id, author: item.author, authorname: item.authorname, datecreate: String(item.at), permalink: '', _content: item.text });
+  if (method === 'flickr.photos.comments.deleteComment') {
+    if (!comments.some(item => item.id === params.get('comment_id'))) return failure(2, 'Comment not found.');
+    db.comments = comments.filter(item => item.id !== params.get('comment_id'));
+    save();
+    return json({ stat: 'ok' });
+  }
+  if (method === 'flickr.activity.userPhotos') {
+    save();
+    return json({ items: { page: 1, pages: 1, item: comments.map(item => ({ type: 'photo', id: item.photo, title: { _content: db.photos.find(one => one.id === item.photo)?.title || '' },
+      activity: { event: [{ type: 'comment', user: item.author, username: item.authorname, dateadded: String(item.at), _content: item.text }] } })) }, stat: 'ok' });
+  }
+  if (method === 'flickr.stats.getPhotoStats') {
+    const day = Number(params.get('date').slice(-2));
+    if (day % 5 === 0) return failure(2, 'No stats for that date');
+    return json({ stats: { views: day, comments: 0, favorites: 1 }, stat: 'ok' });
+  }
+  if (method === 'flickr.stats.getPhotoDomains') return json({ domains: { total: 1, domain: [{ name: 'flickr.com', views: 9 }] }, stat: 'ok' });
   const target = photo();
   if (method.startsWith('flickr.photos.') && !target) return failure(1, 'Photo not found');
   if (method === 'flickr.photos.getInfo') {
@@ -203,6 +244,56 @@ function rest(params) {
       visibility: { ispublic: target.ispublic, isfriend: target.isfriend, isfamily: target.isfamily },
       permissions: { permcomment: 3, permaddmeta: 2 }, dates: { taken: target.datetaken, posted: String(target.dateupload) },
     }, stat: 'ok' });
+  }
+  // These change one stored value each. MOCK_FAIL_PHOTO refuses them too.
+  const setters = {
+    'flickr.photos.licenses.setLicense': () => {
+      if (params.get('license_id') === '7') return failure(2, 'License not found');
+      target.license = Number(params.get('license_id'));
+    },
+    'flickr.photos.geo.setLocation': () => {
+      if (process.env.MOCK_NO_GEO_PRIVACY === '1') return failure(7, 'User has not configured default viewing settings for location data.');
+      target.latitude = Number(params.get('lat')); target.longitude = Number(params.get('lon'));
+    },
+    'flickr.photos.geo.removeLocation': () => {
+      if (!target.latitude && !target.longitude) return failure(2, 'Photo has no location information');
+      target.latitude = target.longitude = 0;
+    },
+    'flickr.photos.setSafetyLevel': () => { target.safety = params.get('safety_level'); },
+    'flickr.photos.setContentType': () => { target.content = params.get('content_type'); },
+    'flickr.photos.transform.rotate': () => { target.rotated = ((target.rotated || 0) + Number(params.get('degrees'))) % 360; },
+    'flickr.photos.comments.addComment': () => {
+      comments.push({ id: `99-${target.id}-${comments.length + 1}`, photo: target.id, author: USER.nsid, authorname: USER.username, text: params.get('comment_text'), at: 1798200000 });
+    },
+  };
+  if (setters[method]) {
+    if (process.env.MOCK_FAIL_PHOTO === target.id) return failure(2, 'Permission denied');
+    const refused = setters[method]();
+    if (refused) return refused;
+    save();
+    return json({ stat: 'ok' });
+  }
+  if (method === 'flickr.photos.comments.getList') {
+    if (process.env.MOCK_NO_COMMENT_LIST === '1') return failure(105, 'Service currently unavailable');
+    const list = comments.filter(item => item.photo === target.id).map(commentItem);
+    return json({ comments: { photo_id: target.id, ...(list.length ? { comment: list } : {}) }, stat: 'ok' });
+  }
+  if (method === 'flickr.photos.getFavorites') return json({ photo: { id: target.id, total: 1, page: 1, pages: 1, person: [{ nsid: '777@N01', username: 'jess', realname: 'Jess', favedate: '1798000000' }] }, stat: 'ok' });
+  if (method === 'flickr.photos.getExif') {
+    if (target.id === '5001') return failure(2, 'Permission denied');
+    return json({ photo: { id: target.id, camera: 'Sony ILCE-7M4', exif: [
+      { tag: 'ExposureTime', label: 'Exposure', raw: { _content: '1/250' }, clean: { _content: '0.004 sec (1/250)' } },
+      { tag: 'FNumber', label: 'Aperture', raw: { _content: '2.8' }, clean: { _content: 'f/2.8' } }, { tag: 'ISO', label: 'ISO Speed', raw: { _content: '800' } }] }, stat: 'ok' });
+  }
+  if (method === 'flickr.photos.getAllContexts') {
+    const sets = db.albums.filter(item => item.photos.includes(target.id)).map(item => ({ id: item.id, title: item.title }));
+    return json({ ...(sets.length ? { set: sets } : {}), stat: 'ok' });
+  }
+  if (method === 'flickr.photos.getSizes') {
+    const size = (label, width, height, name) => ({ label, width, height, media: 'photo', source: `https://live.staticflickr.com/1/${target.id}_${name}.jpg` });
+    if (target.id === '5007') return json({ sizes: { size: [size('Large', 1024, 683, 'b'), { ...size('Site MP4', 1280, 720, 'v'), media: 'video' }] }, stat: 'ok' });
+    // Photo 5002 has no original to download, like a photo whose owner turned that off.
+    return json({ sizes: { size: [size('Medium', 500, 333, 'z'), size('Large', 1024, 683, 'b'), ...(target.id === '5002' ? [] : [size('Original', 6000, 4000, 'o')])] }, stat: 'ok' });
   }
   if (method === 'flickr.photos.setMeta') {
     if (process.env.MOCK_FAIL_PHOTO === target.id) return failure(2, 'Permission denied');
@@ -253,6 +344,10 @@ globalThis.fetch = async (input, options = {}) => {
   if (/(^|\.)github\.com$/.test(url.hostname)) {
     if (process.env.MOCK_OFFLINE === '1') throw new TypeError('fetch failed');
     return githubResponse(url);
+  }
+  if (url.hostname === 'live.staticflickr.com') {
+    const body = `picture ${url.pathname}`;
+    return new Response(body, { headers: { 'Content-Type': 'image/jpeg', 'Content-Length': String(body.length) } });
   }
   if (!/(^|\.)flickr\.com$/.test(url.hostname)) return realFetch(input, options);
   if (process.env.MOCK_OFFLINE === '1') throw new TypeError('fetch failed');

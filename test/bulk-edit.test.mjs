@@ -329,3 +329,19 @@ test('{time}, numbering that starts again each day, and Title Case', () => {
   const titled = planRename([{ id: '1', title: 'day one_main stage-crew (b).JPG' }, { id: '2', title: 'IMG_4402.jpg' }], { mode: 'replace', find: '', caseMode: 'title' });
   assert.deepEqual(titled.rows.map(row => row.to), ['Day One_Main Stage-Crew (B).jpg', 'Img_4402.jpg']);
 });
+
+const Bulk = globalThis.FlickrBulk;
+test('reads coordinates from text and map links', () => {
+  const sydney = { lat: -33.8599, lon: 151.211 };
+  for (const text of ['-33.8599, 151.2110', '(-33.8599, 151.2110)', '-33.8599 151.211', 'https://www.google.com/maps/@-33.8599,151.211,17z',
+    'https://www.google.com/maps/place/X/@-33.1,151.0,17z/data=!3m1!4b1!4m6!3m5!1s0x0!8m2!3d-33.8599!4d151.211',
+    'https://maps.google.com/?q=-33.8599,151.211', 'https://www.openstreetmap.org/#map=16/-33.8599/151.211']) assert.deepEqual(Bulk.parsePlace(text), sydney, text);
+  for (const text of ['', 'Sydney', '200, 10', '-33.8', 'https://maps.app.goo.gl/abc123', '1, 2, 3']) assert.equal(Bulk.parsePlace(text), null, text);
+});
+
+test('has: and license: searches', () => {
+  const one = { id: '1', title: 'a', description: '', tags: [], located: true, faves: 2, license: '4', licenceName: 'Attribution License' };
+  const two = { id: '2', title: 'b', description: 'x', tags: ['t'], located: false, faves: 0, license: '0', licenceName: 'All Rights Reserved' };
+  const find = text => [one, two].filter(photo => Bulk.matchesSearch(photo, Bulk.parseSearch(text))).map(photo => photo.id).join('');
+  assert.deepEqual(['has:location', '-has:location', 'has:faves', 'has:tags', 'license:4', 'licence:reserved', 'has:nonsense'].map(find), ['1', '2', '1', '2', '1', '2', '']);
+});

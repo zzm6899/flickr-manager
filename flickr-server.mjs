@@ -376,7 +376,9 @@ async function withRetries(label, attempt) {
 // removing a tag) is only sent again when Flickr clearly never acted on the first one.
 const repeatable = new Set(['flickr.photos.setMeta', 'flickr.photos.setDates', 'flickr.photos.setPerms', 'flickr.photos.addTags',
   'flickr.photosets.editMeta', 'flickr.photosets.reorderPhotos', 'flickr.photosets.setPrimaryPhoto',
-  'flickr.photosets.addPhoto', 'flickr.photosets.removePhoto']);
+  'flickr.photosets.addPhoto', 'flickr.photosets.removePhoto', 'flickr.photosets.orderSets',
+  'flickr.photos.licenses.setLicense', 'flickr.photos.geo.setLocation', 'flickr.photos.setSafetyLevel', 'flickr.photos.setContentType',
+  'flickr.activity.userPhotos']);
 // Answers that mean Flickr turned the request away without doing it.
 const turnedAway = new Set([429, 503]);
 
@@ -413,7 +415,7 @@ async function flickr(method, args, session) {
 }
 
 async function pages(method, args, session, root, item) {
-  const fetchPage = async page => (await flickr(method, { ...args, per_page: 500, page }, session))[root];
+  const fetchPage = async page => (await flickr(method, { per_page: 500, ...args, page }, session))[root];
   const first = await fetchPage(1);
   const output = [...asArray(first?.[item])];
   const total = Number(first?.pages || 1);
@@ -614,13 +616,15 @@ async function bulkEdit(body, session) {
     const tags = Object.hasOwn(edit, 'addTags') ? tagList(edit.addTags) : [];
     const taken = Object.hasOwn(edit, 'taken') ? takenDate(edit.taken) : '';
     const removeTags = Object.hasOwn(edit, 'removeTags') ? tagList(edit.removeTags).map(cleanTag).filter(Boolean) : [];
-    if (!Object.keys(meta).length && !tags.length && !taken && !removeTags.length) throw fail('Each edit needs a title, description, date or tags.');
-    return { id, meta, tags, taken, removeTags };
+    const license = Object.hasOwn(edit, 'license') ? licenceId(edit.license) : '';
+    const place = Object.hasOwn(edit, 'place') ? photoPlace(edit.place) : undefined;
+    if (!Object.keys(meta).length && !tags.length && !taken && !removeTags.length && !license && place === undefined) throw fail('Each edit needs a title, description, date, tags, licence or location.');
+    return { id, meta, tags, taken, removeTags, license, place };
   });
   const errors = [];
   const exact = new Map();
   let done = 0;
-  await eachLimited(plans, 4, async ({ id, meta, tags, taken, removeTags }) => {
+  await eachLimited(plans, 4, async ({ id, meta, tags, taken, removeTags, license, place }) => {
     const failed = [];
     if (removeTags.length) {
       try {
@@ -638,6 +642,20 @@ async function bulkEdit(body, session) {
     if (taken) {
       try { await flickr('flickr.photos.setDates', { photo_id: id, date_taken: taken, date_taken_granularity: '0' }, session); }
       catch (error) { failed.push(`date taken: ${error.message}`); }
+    }
+    if (license) {
+      try { await flickr('flickr.photos.licenses.setLicense', { photo_id: id, license_id: license }, session); }
+      catch (error) { failed.push(`licence: ${error.message}`); }
+    }
+    if (place !== undefined) {
+      try {
+        if (place) await flickr('flickr.photos.geo.setLocation', { photo_id: id, ...place }, session);
+        else await flickr('flickr.photos.geo.removeLocation', { photo_id: id }, session);
+      } catch (error) {
+        // 2 when removing: it had no location, which is what was asked for.
+        if (place) failed.push(`location: ${error.flickrCode === 7 ? 'Flickr needs to know who can see your locations first. Choose that in your Flickr privacy settings, then try again.' : error.message}`);
+        else if (error.flickrCode !== 2) failed.push(`location: ${error.message}`);
+      }
     }
     if (tags.length && !failed.length) {
       try { await flickr('flickr.photos.addTags', { photo_id: id, tags: encodeTags(tags) }, session); }
@@ -810,6 +828,12 @@ async function albumAction(body, session) {
     }
     return { ok: true };
   }
+  if (action === 'order') {
+    const order = body.albumIds;
+    if (!Array.isArray(order) || !order.length || order.length > 5000 || !order.every(validId) || new Set(order).size !== order.length) throw fail('Send every album once, in the new order.');
+    await flickr('flickr.photosets.orderSets', { photoset_ids: order.join(',') }, session);
+    return { ok: true };
+  }
   if (action === 'delete') {
     await flickr('flickr.photosets.delete', { photoset_id: requireId(body.albumId) }, session);
     return { ok: true };
@@ -836,8 +860,277 @@ async function albumAction(body, session) {
   return { id, added: photos.length + 1 - errors.length, errors };
 }
 
+// One setting changed on each photo: what to send to Flickr, and the error codes that mean it was already so.
+const oneOf = (value, allowed, message) => {
+  if (!allowed.includes(String(value))) throw fail(message);
+  return String(value);
+};
+function coordinate(value, limit) {
+  const number = typeof value === 'number' ? value : NaN;
+  if (!Number.isFinite(number) || Math.abs(number) > limit) throw fail('Choose a valid latitude and longitude.');
+  return String(Math.round(number * 1e6) / 1e6);
+}
+// Where a photo was taken: { lat, lon, accuracy }, or null for no location.
+function photoPlace(value) {
+  if (value === null) return null;
+  if (!value || typeof value !== 'object') throw fail('Choose a valid latitude and longitude.');
+  const accuracy = value.accuracy ?? 16;
+  if (!Number.isInteger(accuracy) || accuracy < 1 || accuracy > 16) throw fail('Choose how exact the location is.');
+  return { lat: coordinate(value.lat, 90), lon: coordinate(value.lon, 180), accuracy: String(accuracy) };
+}
+// 7 is “No known copyright restrictions”, which Flickr only gives to museums and archives.
+const licenceId = value => {
+  if (typeof value !== 'string' || !/^\d{1,2}$/.test(value) || value === '7') throw fail('Choose one of Flickr’s licences.');
+  return value;
+};
+const groupId = value => {
+  if (typeof value !== 'string' || !/^\d{1,20}@N\d{2}$/.test(value)) throw fail('Choose one of your groups.');
+  return value;
+};
+const photoSettings = {
+  safety: body => ({ method: 'flickr.photos.setSafetyLevel', args: { safety_level: oneOf(body.level, ['1', '2', '3'], 'Choose a safety level.') } }),
+  content: body => ({ method: 'flickr.photos.setContentType', args: { content_type: oneOf(body.type, ['1', '2', '3', '4'], 'Choose a content type.') } }),
+  rotate: body => ({ method: 'flickr.photos.transform.rotate', args: { degrees: oneOf(body.degrees, ['90', '180', '270'], 'Choose how far to rotate.') } }),
+  // 3: already in the group. 2, 5, 10 and 11: the group is gone, your posting limit is reached, or the pool
+  // is full or closed, so the rest would fail too.
+  group: body => ({ method: 'flickr.groups.pools.add', args: { group_id: groupId(body.groupId) }, already: [3], stopOn: [2, 5, 10, 11],
+    // 6 and 7: waiting for a moderator, which counts as sent.
+    pending: [6, 7] }),
+};
+
+async function settingAction(ids, body, session) {
+  const { method, args, already = [], pending = [], stopOn = [] } = await photoSettings[body.action](body, session);
+  const errors = [];
+  let done = 0, waiting = 0, stopped = '';
+  for (const id of ids) {
+    if (stopped) { errors.push(`${id}: Not sent. ${stopped}`); continue; }
+    try {
+      await flickr(method, { photo_id: id, ...args }, session);
+      done++;
+    } catch (error) {
+      if (already.includes(error.flickrCode)) done++;
+      else if (pending.includes(error.flickrCode)) { done++; waiting++; }
+      else {
+        // Rotating twice turns the photo too far, so an unanswered call isn't called a failure.
+        const unsure = body.action === 'rotate' && !error.flickrCode && !error.neverSent;
+        errors.push(`${id}: ${unsure ? 'Flickr didn’t confirm this one. Look at the photo before rotating it again.' : error.message}`);
+        if (stopOn.includes(error.flickrCode)) stopped = error.message;
+      }
+    }
+  }
+  return { done, errors, waiting, stopped };
+}
+
+// Downloads go to a folder in Downloads, one file per photo, named after the photo's title.
+const downloadsDir = process.env.FLICKR_MANAGER_DOWNLOADS || join(homedir(), 'Downloads', 'Flickr Manager');
+const fileSafe = (value, max) => {
+  const name = String(value).replace(/[\u0000-\u001f<>:"/\\|?*]+/g, '_').replace(/^[. ]+|[. ]+$/g, '').slice(0, max).trim();
+  return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(name) ? `_${name}` : name;
+};
+const sizeOf = file => stat(file).then(info => info.size, () => -1);
+const claimedFiles = new Set();
+// Which photo each file came from: { file: { id, url, size } }. It's how a second run knows what it already has,
+// since two photos can share a title.
+const savedFile = join(dataDir, 'downloads.json');
+let savedFiles;
+// Keeps the promise, not the result, so downloads that start together share one list.
+const readSaved = () => savedFiles ??= readFile(savedFile, 'utf8').then(text => new Map(Object.entries(JSON.parse(text) || {}))).catch(() => new Map());
+const cutBytes = (value, max) => {
+  let name = value;
+  while (Buffer.byteLength(name) > max) name = [...name].slice(0, -1).join('');
+  return name;
+};
+
+async function largestSize(id, session) {
+  const { sizes } = await flickr('flickr.photos.getSizes', { photo_id: id }, session);
+  if (asArray(sizes?.size).some(size => /video/i.test(size.media || ''))) throw fail('This is a video. Download it from its page on Flickr.');
+  const list = asArray(sizes?.size).filter(size => size.source);
+  const area = size => (Number(size.width) || 0) * (Number(size.height) || 0);
+  const best = list.find(size => size.label === 'Original') || list.sort((a, b) => area(b) - area(a))[0];
+  if (!best) throw fail('Flickr has no picture to download for this photo.', 502);
+  const url = new URL(best.source);
+  if (url.protocol !== 'https:' || !/(^|\.)(staticflickr|flickr)\.com$/.test(url.hostname)) throw fail('Flickr sent an unexpected download address.', 502);
+  return { url: url.href, original: best.label === 'Original' };
+}
+
+async function downloadPhoto(id, title, folder, session) {
+  const { url, original } = await largestSize(id, session);
+  const saved = await readSaved();
+  for (const [file, from] of saved) {
+    if (from.id === id && from.url === url && dirname(file) === folder && await sizeOf(file) === from.size) return { original, kept: true };
+  }
+  const ending = /\.([a-z0-9]{2,5})$/i.exec(new URL(url).pathname)?.[1].toLowerCase() || 'jpg';
+  const base = cutBytes(fileSafe(String(title || '').replace(/\.(jpe?g|png|gif|heic|heif|tiff?|webp)$/i, ''), 120), 180).trim() || id;
+  // The first name nobody has: the title, then the title with the photo's Flickr number. Nothing is ever replaced.
+  // Each name is claimed before looking at the disk, because several photos download at once.
+  let file = '';
+  for (let n = 0; !file; n++) {
+    const candidate = join(folder, `${base}${n ? `_${id}` : ''}${n > 1 ? `_${n}` : ''}.${ending}`);
+    const lower = candidate.toLowerCase();
+    if (claimedFiles.has(lower)) continue;
+    claimedFiles.add(lower);
+    if (await sizeOf(candidate) < 0) file = candidate;
+    else claimedFiles.delete(lower);
+  }
+  const partial = `${file}.${id}.part`;
+  try {
+    const response = await reach(url, requestTimeout(300));
+    if (!response.ok) throw fail(`Flickr returned HTTP ${response.status} for the file.`, 502);
+    const size = Number(response.headers.get('content-length')) || 0;
+    const data = Buffer.from(await response.arrayBuffer());
+    if (size && data.length !== size) throw fail('The download was cut short.', 502);
+    await writeFile(partial, data);
+    await rename(partial, file);
+    saved.set(file, { id, url, size: data.length });
+  } catch (error) {
+    await rm(partial, { force: true }).catch(() => {});
+    throw error;
+  } finally { claimedFiles.delete(file.toLowerCase()); }
+  return { original, kept: false };
+}
+
+async function downloadPhotos(ids, body, session) {
+  const names = body.titles && typeof body.titles === 'object' && !Array.isArray(body.titles) ? body.titles : {};
+  const folder = join(downloadsDir, fileSafe(textField(body.folder ?? '', 'Folder', 200), 100) || 'Photos');
+  await mkdir(folder, { recursive: true });
+  const errors = [];
+  let smaller = 0, kept = 0;
+  await eachLimited(ids, 3, async id => {
+    try {
+      const result = await downloadPhoto(id, typeof names[id] === 'string' ? names[id].slice(0, 300) : '', folder, session);
+      if (!result.original) smaller++;
+      if (result.kept) kept++;
+    } catch (error) { errors.push(`${id}: ${error.message}`); }
+  });
+  await writeFile(savedFile, JSON.stringify(Object.fromEntries(await readSaved()))).catch(() => {});
+  return { done: ids.length - errors.length, errors, folder, smaller, kept };
+}
+
+// Everything about one photo beyond its editable details. Each part can fail without hiding the rest.
+const part = async task => {
+  try { return await task(); } catch (error) { return { error: error.message, code: error.flickrCode || 0 }; }
+};
+const person = item => ({ name: plain(item.realname) || item.realname || item.authorname || item.username || 'Someone', id: item.nsid || item.author || '' });
+const plainText = value => String(value || '').replace(/<[^>]*>/g, '').replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => ({ amp: '&', lt: '<', gt: '>', quot: '"', '#39': '\'' })[name]);
+const commentList = async (id, session) => asArray((await flickr('flickr.photos.comments.getList', { photo_id: id }, session)).comments?.comment)
+  .map(item => ({ id: String(item.id), author: person(item), mine: item.author === session.userId, at: Number(item.datecreate) || 0,
+    text: plainText(plain(item) || item._content), link: /^https:\/\/www\.flickr\.com\//.test(item.permalink || '') ? item.permalink : '' }));
+
+// A photo's daily views take about 15 calls and only change once a day.
+const viewsCache = new Map();
+async function photoMore(id, what, session) {
+  requireId(id);
+  if (what === 'people') {
+    const [comments, faves] = await Promise.all([
+      part(() => commentList(id, session)),
+      part(async () => {
+        const { photo } = await flickr('flickr.photos.getFavorites', { photo_id: id, per_page: 50 }, session);
+        return { total: Number(photo?.total) || 0, people: asArray(photo?.person).map(item => ({ ...person(item), at: Number(item.favedate) || 0 })) };
+      }),
+    ]);
+    return { comments, faves };
+  }
+  if (what === 'info') {
+    const [exif, places, sizes] = await Promise.all([
+      part(async () => {
+        const { photo } = await flickr('flickr.photos.getExif', { photo_id: id }, session);
+        return { camera: plain(photo?.camera) || photo?.camera || '', tags: asArray(photo?.exif).map(item => ({ tag: item.tag, label: item.label, value: plain(item.clean) || plain(item.raw) })) };
+      }),
+      part(async () => {
+        const data = await flickr('flickr.photos.getAllContexts', { photo_id: id }, session);
+        return { albums: asArray(data.set).map(item => ({ id: String(item.id), title: plain(item.title) || item.title || '' })),
+          groups: asArray(data.pool).map(item => ({ id: String(item.id), title: plain(item.title) || item.title || '' })) };
+      }),
+      part(async () => asArray((await flickr('flickr.photos.getSizes', { photo_id: id }, session)).sizes?.size)
+        .map(item => ({ label: item.label, width: Number(item.width) || 0, height: Number(item.height) || 0 }))),
+    ]);
+    return { exif, places, sizes };
+  }
+  if (what === 'views') {
+    const key = `${session.userId} ${id} ${statsDay(1)}`;
+    if (viewsCache.has(key)) return viewsCache.get(key);
+    const days = Array.from({ length: 14 }, (_, index) => statsDay(14 - index));
+    const daily = await part(async () => {
+      const rows = [];
+      await eachLimited(days, 4, async date => {
+        let stats = {};
+        try { stats = (await flickr('flickr.stats.getPhotoStats', { date, photo_id: id }, session)).stats; }
+        catch (error) { if (error.flickrCode !== 2) throw error; } // 2: nothing counted that day
+        rows.push({ date, views: Number(stats?.views) || 0, faves: Number(stats?.favorites) || 0, comments: Number(stats?.comments) || 0 });
+      });
+      return rows.sort((a, b) => a.date.localeCompare(b.date));
+    });
+    // Accounts without stats would fail this the same way, so it's only asked when the first part worked.
+    const domains = Array.isArray(daily) ? await part(async () => asArray((await flickr('flickr.stats.getPhotoDomains', { date: statsDay(1), photo_id: id, per_page: 10 }, session)).domains?.domain)
+      .map(item => ({ name: String(item.name || ''), views: Number(item.views) || 0 }))) : [];
+    if (Array.isArray(daily) && Array.isArray(domains)) {
+      if (viewsCache.size > 2000) viewsCache.clear();
+      viewsCache.set(key, { daily, domains });
+    }
+    return { daily, domains };
+  }
+  throw fail('Unknown photo information.');
+}
+
+async function commentAction(body, session) {
+  const photo_id = requireId(body.photoId);
+  if (body.action === 'add') {
+    const comment_text = textField(body.text, 'Comment', 5000).trim();
+    if (!comment_text) throw fail('Write a comment first.');
+    await flickr('flickr.photos.comments.addComment', { photo_id, comment_text }, session);
+  } else if (body.action === 'delete') {
+    if (typeof body.commentId !== 'string' || !/^[\d-]{1,80}$/.test(body.commentId)) throw fail('Choose a valid comment.');
+    await flickr('flickr.photos.comments.deleteComment', { comment_id: body.commentId }, session);
+  } else throw fail('Unknown comment action.');
+  // The change is made by now, so trouble reading the list back must not look like it failed.
+  return { ok: true, comments: await part(() => commentList(photo_id, session)) };
+}
+
+// New comments and faves on your photos. Flickr asks apps to fetch this at most once an hour, so it's kept that long.
+const feedCache = new Map();
+async function activityFeed(session, force) {
+  const cached = feedCache.get(session.userId);
+  if (cached && Date.now() - cached.at < (force ? 60 * 1000 : 60 * 60 * 1000)) return cached.feed;
+  const { items } = await flickr('flickr.activity.userPhotos', { timeframe: '30d', per_page: 50 }, session);
+  const events = asArray(items?.item).filter(item => item.type === 'photo').flatMap(item => asArray(item.activity?.event).map(event => ({
+    type: String(event.type || ''), photoId: String(item.id), title: plain(item.title), who: event.realname || event.username || 'Someone',
+    mine: event.user === session.userId, at: Number(event.dateadded) || 0, text: plainText(plain(event)).slice(0, 600),
+  })));
+  const feed = { events: events.sort((a, b) => b.at - a.at), fetched: Date.now() };
+  feedCache.set(session.userId, { at: Date.now(), feed });
+  return feed;
+}
+
+const groupsCache = new Map();
+async function myGroups(session, force) {
+  const cached = groupsCache.get(session.userId);
+  if (!force && cached && Date.now() - cached.at < 10 * 60 * 1000) return cached.groups;
+  const groups = (await pages('flickr.groups.pools.getGroups', { per_page: 400 }, session, 'groups', 'group')).map(group => ({
+    id: String(group.nsid || group.id), name: plain(group.name) || String(group.name || 'Group'), photos: Number(group.photos ?? group.pool_count) || 0,
+    members: Number(group.member_count) || 0 })).sort((a, b) => a.name.localeCompare(b.name));
+  groupsCache.set(session.userId, { at: Date.now(), groups });
+  return groups;
+}
+
+async function accountInfo(session) {
+  const [plan, limits] = await Promise.all([
+    part(async () => {
+      const { user } = await flickr('flickr.people.getUploadStatus', {}, session);
+      return { pro: Number(user?.ispro) === 1, maxBytes: Number(user?.filesize?.maxbytes) || 0,
+        usedBytes: Number(user?.bandwidth?.usedbytes) || 0, videos: Number(user?.videos?.uploaded) || 0 };
+    }),
+    part(async () => {
+      const { person: owner } = await flickr('flickr.people.getLimits', {}, session);
+      return { maxUpload: Number(owner?.photos?.maxupload) || 0, maxDisplay: Number(owner?.photos?.maxdisplaypx) || 0 };
+    }),
+  ]);
+  return { plan, limits };
+}
+
 async function organize(body, session) {
   const ids = photoList(body.photoIds);
+  if (Object.hasOwn(photoSettings, body.action)) return settingAction(ids, body, session);
+  if (body.action === 'download') return downloadPhotos(ids, body, session);
   const { action, privacy } = body;
   const albumAction = ['add', 'remove', 'move'].includes(action);
   if (!albumAction && !['delete', 'visibility'].includes(action)) throw fail('Unknown photo action.');
@@ -892,6 +1185,8 @@ function backupPhoto(photo) {
   return {
     id: requireId(photo.id), title: textField(photo.title, 'Title', 300), description: textField(photo.description, 'Description', 10000),
     tags, taken: photo.taken,
+    ...(photo.license == null ? {} : { license: textField(photo.license, 'Licence', 2) }),
+    ...(photo.place === undefined ? {} : { place: photo.place === null ? null : (({ lat, lon, accuracy }) => ({ lat: Number(lat), lon: Number(lon), accuracy: Number(accuracy) }))(photoPlace(photo.place)) }),
   };
 }
 
@@ -1361,6 +1656,7 @@ async function handle(req, res) {
       bulkEdit: true,
       tagTools: true,
       dateEdit: true,
+      photoTools: true,
       stats: true,
       version: appVersion,
       node: process.versions.node,
@@ -1514,6 +1810,11 @@ async function handle(req, res) {
     return reply(res, 200, { photo });
   }
   if (method === 'GET' && path === '/api/photo') return reply(res, 200, photoDetails(await ownPhoto(url.searchParams.get('id'), session)));
+  if (method === 'GET' && path === '/api/photo-more') return reply(res, 200, await photoMore(url.searchParams.get('id'), url.searchParams.get('part'), session));
+  if (method === 'POST' && path === '/api/comments') return reply(res, 200, await commentAction(await json(req), session));
+  if (method === 'GET' && path === '/api/feed') return reply(res, 200, await activityFeed(session, url.searchParams.get('force') === '1'));
+  if (method === 'GET' && path === '/api/groups') return reply(res, 200, { groups: await myGroups(session, url.searchParams.get('force') === '1') });
+  if (method === 'GET' && path === '/api/account') return reply(res, 200, await accountInfo(session));
   if (method === 'POST' && path === '/api/photo') return reply(res, 200, await editPhoto(await json(req), session));
   if (method === 'POST' && path === '/api/albums') return reply(res, 200, await albumAction(await json(req, 768 * 1024), session));
   if (method === 'POST' && path === '/api/organize') return reply(res, 200, await organize(await json(req), session));
